@@ -1,10 +1,8 @@
 package de.sonosmusiccontroller.app.data.api
 
-import de.sonosmusiccontroller.app.data.model.ApiErrorEnvelope
-import kotlinx.serialization.json.Json
-import retrofit2.HttpException
 import java.io.IOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -18,119 +16,79 @@ class SonosApiException(
     val isAmazonAuthRequired: Boolean
         get() = code.equals("AMAZON_AUTH_REQUIRED", ignoreCase = true)
 
-    val isUnauthorized: Boolean
-        get() = code.equals("UNAUTHORIZED", ignoreCase = true) ||
-            (httpStatus == 401 && !isAmazonAuthRequired)
+    val isDeviceUnreachable: Boolean
+        get() = code.equals("DEVICE_UNREACHABLE", ignoreCase = true)
 }
 
 object ApiErrorMapper {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
 
     fun map(throwable: Throwable): SonosApiException {
         if (throwable is SonosApiException) return throwable
         return when (throwable) {
-            is HttpException -> mapHttpException(throwable)
             is UnknownHostException -> SonosApiException(
                 code = "NETWORK_HOST",
-                message = "Backend-Server nicht gefunden. Prüfe die Server-Adresse in den Einstellungen.",
+                message = "Zieladresse nicht gefunden. Prüfe WLAN-Verbindung und IP-Adresse.",
+                cause = throwable,
+            )
+            is NoRouteToHostException -> SonosApiException(
+                code = "DEVICE_UNREACHABLE",
+                message = "Lautsprecher im lokalen WLAN nicht erreichbar.",
+                httpStatus = 503,
                 cause = throwable,
             )
             is SocketTimeoutException -> SonosApiException(
-                code = "NETWORK_TIMEOUT",
-                message = "Zeitüberschreitung bei der Verbindung zum Backend.",
+                code = "DEVICE_UNREACHABLE",
+                message = "Zeitüberschreitung beim Verbindungsaufbau zum Lautsprecher oder Dienst.",
+                httpStatus = 503,
                 cause = throwable,
             )
             is ConnectException -> SonosApiException(
-                code = "NETWORK_CONNECT",
-                message = "Verbindung zum Backend abgelehnt. Ist der Dienst erreichbar?",
+                code = "DEVICE_UNREACHABLE",
+                message = "Verbindung abgelehnt. Ist der Sonos-Lautsprecher eingeschaltet und im selben WLAN?",
+                httpStatus = 503,
                 cause = throwable,
             )
             is SSLException -> SonosApiException(
                 code = "SSL_ERROR",
-                message = "Sichere HTTPS-Verbindung konnte nicht aufgebaut werden.",
+                message = "Sichere HTTPS-Verbindung zu Amazon Music konnte nicht aufgebaut werden.",
                 cause = throwable,
             )
             is IOException -> SonosApiException(
                 code = "NETWORK_IO",
-                message = "Netzwerkfehler bei der Kommunikation mit dem Backend.",
+                message = "Netzwerkfehler bei der direkten Kommunikation.",
                 cause = throwable,
             )
             else -> SonosApiException(
                 code = "UNKNOWN",
-                message = "Ein unerwarteter Fehler ist aufgetreten. Bitte erneut versuchen.",
+                message = throwable.message?.takeIf { it.isNotBlank() && !it.contains("Exception") }
+                    ?: "Ein unerwarteter Fehler ist aufgetreten.",
                 cause = throwable,
             )
         }
     }
 
-    fun mapHttpException(exception: HttpException): SonosApiException {
-        val status = exception.code()
-        val body = runCatching { exception.response()?.errorBody()?.string() }.getOrNull()
-        return parseErrorBody(status, body, exception)
-    }
-
-    fun parseErrorBody(
-        httpStatus: Int,
-        rawBody: String?,
-        cause: Throwable? = null,
-    ): SonosApiException {
-        val envelope = rawBody?.takeIf { it.isNotBlank() }?.let { body ->
-            runCatching { json.decodeFromString(ApiErrorEnvelope.serializer(), body) }.getOrNull()
-        }
-        val code = envelope?.error?.code?.takeIf { it.isNotBlank() } ?: defaultCodeForStatus(httpStatus)
-        val serverMessage = envelope?.error?.message?.takeIf { it.isNotBlank() }
-            ?: envelope?.detail?.takeIf { it.isNotBlank() }
-        val userMessage = localizeError(code, httpStatus, serverMessage)
-        return SonosApiException(
-            code = code,
-            message = userMessage,
-            httpStatus = httpStatus,
-            cause = cause,
-        )
-    }
-
-    fun localizeError(code: String, httpStatus: Int?, serverMessage: String?): String {
+    fun localizeError(code: String, httpStatus: Int?, detailMessage: String?): String {
         return when (code.uppercase()) {
             "AMAZON_AUTH_REQUIRED" ->
-                serverMessage ?: "Bitte melde dich bei Amazon Music an."
-            "UNAUTHORIZED" ->
-                "Anmeldung fehlgeschlagen. Bitte prüfe dein API-Token in den Einstellungen."
+                detailMessage ?: "Bitte melde dich erneut bei Amazon Music an."
             "DEVICE_UNREACHABLE" ->
-                serverMessage ?: "Der ausgewählte Sonos-Lautsprecher ist derzeit nicht erreichbar."
+                detailMessage ?: "Der Sonos-Lautsprecher ist derzeit im WLAN nicht erreichbar."
             "INVALID_STREAM_URL" ->
-                serverMessage ?: "Die Stream-Adresse ist ungültig oder wird nicht unterstützt."
-            "RATE_LIMITED" ->
-                "Zu viele Anfragen. Bitte warte einen Moment und versuche es erneut."
+                detailMessage ?: "Die Stream-Adresse ist ungültig oder wird nicht unterstützt."
+            "INVALID_IP" ->
+                detailMessage ?: "Bitte gib eine gültige IPv4-Adresse ein (z. B. 192.168.1.50)."
             "NOT_SUPPORTED" ->
-                serverMessage ?: "Diese Funktion wird von diesem Lautsprecher nicht unterstützt."
+                detailMessage ?: "Diese Funktion wird von diesem Lautsprecher nicht unterstützt."
             "NOT_FOUND" ->
-                serverMessage ?: "Der angeforderte Eintrag wurde nicht gefunden."
-            "VALIDATION_ERROR" ->
-                serverMessage ?: "Bitte überprüfe deine Eingaben."
+                detailMessage ?: "Der angeforderte Eintrag wurde nicht gefunden."
             "UPNP_ERROR" ->
-                serverMessage ?: "Der Sonos-Lautsprecher hat den Befehl abgelehnt."
-            else -> serverMessage ?: when (httpStatus) {
-                401 -> "Nicht autorisiert. Bitte prüfe dein API-Token."
-                403 -> "Zugriff verweigert."
+                detailMessage ?: "Der Sonos-Lautsprecher hat den Befehl abgelehnt."
+            else -> detailMessage ?: when (httpStatus) {
+                401 -> "Anmeldung bei Amazon Music erforderlich."
                 404 -> "Eintrag nicht gefunden."
-                422 -> "Ungültige Eingabe."
-                429 -> "Zu viele Anfragen. Bitte kurz warten."
-                502, 503, 504 -> "Backend oder Lautsprecher ist vorübergehend nicht erreichbar."
-                else -> "Fehler bei der Kommunikation mit dem Backend (Code $httpStatus)."
+                502, 503, 504 -> "Lautsprecher oder Musikdienst vorübergehend nicht erreichbar."
+                else -> "Fehler bei der Kommunikation (${httpStatus ?: code})."
             }
         }
-    }
-
-    private fun defaultCodeForStatus(status: Int): String = when (status) {
-        401 -> "UNAUTHORIZED"
-        404 -> "NOT_FOUND"
-        422 -> "VALIDATION_ERROR"
-        429 -> "RATE_LIMITED"
-        502 -> "UPNP_ERROR"
-        503 -> "DEVICE_UNREACHABLE"
-        else -> "HTTP_$status"
     }
 }

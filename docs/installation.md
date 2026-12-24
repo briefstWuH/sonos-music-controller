@@ -1,53 +1,30 @@
-# Installationsanleitung
+# Installations- & Einrichtungsanleitung
 
-## 1. Backend auf Lubuntu
+Für diese App wird **kein PC-Backend** und **kein API-Token** benötigt.
 
-1. Repository klonen / öffnen: `~/repos/sonos-music-controller`
-2. Python 3.13 Virtual Environment erstellen und Abhängigkeiten installieren:
-   ```bash
-   uv venv --python 3.13 backend/.venv
-   uv pip install --python backend/.venv/bin/python -r backend/requirements.lock
-   ```
-3. Konfiguration unter `~/.config/sonos-music-controller/config.env` (`chmod 0600`) anlegen – Vorlage siehe `deployment/config.env.example` (`SONOS_API_TOKEN`, `SONOS_DEFAULT_SPEAKER_IP`, `SONOS_LAN_HOST`).
-4. Dienst installieren, aktivieren und starten:
-   ```bash
-   ./scripts/deploy.sh
-   ```
-   Voraussetzung für automatischen Start ohne interaktive Anmeldung ist `Linger=yes` (`loginctl show-user "$USER" -p Linger`).
-5. Optional Tailscale Serve HTTPS (nur im eigenen Tailnet, kein Funnel):
-   ```bash
-   tailscale serve --bg --https=8448 http://127.0.0.1:8780
-   ```
+## 1. APK bauen / beziehen
 
-## 2. Erreichbare Adressen (Platzhalter)
+- **Android APK Build-Portal (empfohlen):** Repository als Projekt mit `--subdir android` einbinden (`assembleRelease` + automatisches Versions-Hochzählen + dauerhafte Signatur).
+- **Lokal bauen:** `./scripts/build-apk.sh` (benötigt Android SDK + OpenJDK 17/21).
 
-- **HTTPS (Tailscale, empfohlen auf Android):** `https://<dein-host>.ts.net:8448`
-- **LAN HTTP (nur Heimnetz):** `http://<lan-ip>:8780`
-- **API-Token anzeigen (nur lokal auf dem Server):**
-  ```bash
-  grep '^SONOS_API_TOKEN=' ~/.config/sonos-music-controller/config.env
-  ```
+## 2. Auf dem Smartphone installieren
 
-## 3. APK bauen & auf Android installieren
+1. Lade die signierte APK herunter (z. B. über das Build-Portal).
+2. Tippe auf die APK und erlaube bei Bedarf **„Aus dieser Quelle installieren“**.
+3. Öffne **Sonos Musik**.
 
-### Variante A – Android APK Build-Portal (empfohlen)
-Dieses Repository enthält ein vollständiges Gradle-Projekt unter `android/` (mit `gradlew` und literalen `versionCode`/`versionName`-Werten) und ist direkt für das lokale Android-APK-Build-Portal (`--subdir android`) kompatibel. Das Portal klont das Git-Repo, baut `assembleRelease` mit RAM-Limits und signiert die APK dauerhaft mit dem Portal-Keystore.
+## 3. Sonos-Boxen konfigurieren
 
-### Variante B – Geschützter direkter Download vom Backend
-Öffne im Browser auf dem Smartphone (Tailnet aktiv oder im Heim-WLAN):
-- `https://<dein-host>.ts.net:8448/downloads/sonos-music-controller.apk?token=<SONOS_API_TOKEN>`
-- oder `http://<lan-ip>:8780/downloads/sonos-music-controller.apk?token=<SONOS_API_TOKEN>`
+1. Auf der Startseite (oder unter **Lautsprecher** → **Sonos-Boxen konfigurieren**):
+   - Tippe auf **Box per IP hinzufügen**.
+   - Gib die IP-Adresse deiner Sonos-Box im Heim-WLAN ein (z. B. `192.168.1.50`) und optional einen eigenen Anzeigenamen.
+   - Die App prüft die Box sofort live und liest Raumname, Modell und Firmware aus.
+   - *Tipp:* Bereits eine konfigurierte Box reicht aus, damit weitere Sonos-Boxen und Gruppen desselben Haushalts automatisch erkannt werden.
+2. Alternativ kannst du **Im WLAN suchen (SSDP)** nutzen.
 
-### Variante C – Per USB/ADB
-```bash
-adb install -r deployment/artifacts/sonos-music-controller.apk
-```
+## 4. Amazon Music verbinden (optional, direkt in der App)
 
-## 4. Ersteinrichtung in der App
-
-1. Öffne **Sonos Music Controller**.
-2. Wechsle in **Lautsprecher** → **Einstellungen**.
-3. Trage deine **Backend-Adresse** ein (`https://<dein-host>.ts.net:8448` oder `http://<lan-ip>:8780`).
-4. Füge das **API-Token** aus `~/.config/sonos-music-controller/config.env` ein (wird per Android Keystore AES-256-GCM verschlüsselt gespeichert).
-5. Tippe auf **Verbindung testen** und wähle oben deinen Sonos-Lautsprecher aus.
-6. Bei erster Nutzung von Amazon Music tippe unter **Suche** auf **Mit Amazon verbinden**, melde dich regulär im Browser an und bestätige anschließend mit **Verknüpfung abschließen**.
+1. Öffne **Suche** → **Mit Amazon verbinden** (oder unter **Lautsprecher** → **Amazon Music**).
+2. Melde dich regulär im Browser-Tab bei Amazon an und bestätige die Verknüpfung.
+3. Tippe in der App auf **Verknüpfung abschließen**.
+4. Die Zugangsdaten werden verschlüsselt im **Android Keystore (AES-256-GCM)** gespeichert und beim App-Neustart automatisch wiederverwendet.

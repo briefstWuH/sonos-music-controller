@@ -20,12 +20,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
@@ -38,6 +39,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +53,6 @@ import de.sonosmusiccontroller.app.data.model.FavoriteItem
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
 import de.sonosmusiccontroller.app.ui.components.ArtworkImage
 import de.sonosmusiccontroller.app.ui.components.ClickableBadge
-import de.sonosmusiccontroller.app.ui.components.EmptyStateCard
 import de.sonosmusiccontroller.app.ui.components.SectionHeader
 import de.sonosmusiccontroller.app.ui.components.SpeakerSelectorRow
 import de.sonosmusiccontroller.app.ui.components.VolumeControlRow
@@ -62,6 +63,7 @@ import de.sonosmusiccontroller.app.ui.state.MainUiState
 fun HomeScreen(
     state: MainUiState,
     onRefresh: () -> Unit,
+    onDiscover: () -> Unit,
     onSelectDevice: (String) -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSoundSettings: () -> Unit,
@@ -73,10 +75,9 @@ fun HomeScreen(
     onPlayFavorite: (FavoriteItem) -> Unit,
     onPlayRecent: (RecentPlayItem) -> Unit,
     onOpenLibrary: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDevices: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val backendUrl = state.preferences.backendUrl
     val status = state.activeStatus
 
     LazyColumn(
@@ -104,7 +105,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(8.dp)
                                 .background(
-                                    color = if (state.socketConnected) {
+                                    color = if (state.pollingActive) {
                                         MaterialTheme.colorScheme.tertiary
                                     } else {
                                         MaterialTheme.colorScheme.outline
@@ -115,8 +116,8 @@ fun HomeScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = when {
-                                state.preferences.apiToken.isBlank() -> "Anmeldung erforderlich"
-                                state.socketConnected -> "Live verbunden"
+                                state.devices.isEmpty() -> "Noch keine Box eingerichtet"
+                                state.pollingActive -> "Direkt im WLAN verbunden"
                                 else -> "Bereit"
                             },
                             style = MaterialTheme.typography.labelMedium,
@@ -144,17 +145,65 @@ fun HomeScreen(
             }
         }
 
-        // Onboarding when API token is missing
-        if (state.preferences.apiToken.isBlank()) {
+        // Direct speaker onboarding when no speakers configured yet
+        if (state.devices.isEmpty() && !state.isInitializing) {
             item {
-                EmptyStateCard(
-                    icon = Icons.Rounded.Settings,
-                    title = "Backend einrichten",
-                    message = "Bitte hinterlege deine Server-Adresse und dein API-Token unter „Lautsprecher → Einstellungen“, um deine Sonos-Anlage zu steuern.",
-                    actionLabel = "Zu den Einstellungen",
-                    onAction = onOpenSettings,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speaker,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Sonos-Lautsprecher einrichten",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Diese App steuert deine Sonos-Boxen direkt über dein WLAN – ganz ohne zusätzlichen Server. Füge eine Box per IP hinzu oder starte die Suche im Heimnetz.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = onOpenDevices,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Box per IP hinzufügen")
+                            }
+                            OutlinedButton(
+                                onClick = onDiscover,
+                                enabled = !state.isDiscovering,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (state.isDiscovering) "Sucht …" else "Im WLAN suchen")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -165,17 +214,6 @@ fun HomeScreen(
                     devices = state.devices,
                     selectedDeviceId = state.selectedDeviceId,
                     onSelect = onSelectDevice,
-                )
-            }
-        } else if (state.preferences.apiToken.isNotBlank() && !state.isInitializing) {
-            item {
-                EmptyStateCard(
-                    icon = Icons.Rounded.Speaker,
-                    title = "Keine Lautsprecher gefunden",
-                    message = "Starte die Lautsprechersuche oder füge eine IP-Adresse manuell hinzu.",
-                    actionLabel = "Lautsprecher verwalten",
-                    onAction = onOpenSettings,
-                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
         }
@@ -211,7 +249,6 @@ fun HomeScreen(
                         ) {
                             ArtworkImage(
                                 rawUrl = track?.albumArtUrl,
-                                backendUrl = backendUrl,
                                 contentDescription = track?.title,
                                 cornerRadius = 16.dp,
                                 modifier = Modifier.size(92.dp),
@@ -318,7 +355,6 @@ fun HomeScreen(
                                 pair.forEach { tile ->
                                     QuickTileCard(
                                         favorite = tile,
-                                        backendUrl = backendUrl,
                                         onClick = { onPlayFavorite(tile) },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -356,7 +392,6 @@ fun HomeScreen(
                             ) {
                                 ArtworkImage(
                                     rawUrl = fav.albumArtUrl,
-                                    backendUrl = backendUrl,
                                     contentDescription = fav.title,
                                     cornerRadius = 16.dp,
                                     modifier = Modifier.size(128.dp),
@@ -406,7 +441,6 @@ fun HomeScreen(
                     ) {
                         ArtworkImage(
                             rawUrl = item.albumArtUrl,
-                            backendUrl = backendUrl,
                             contentDescription = item.title,
                             cornerRadius = 10.dp,
                             fallbackIcon = Icons.Rounded.History,
@@ -434,14 +468,6 @@ fun HomeScreen(
                     }
                 }
             }
-        } else if (state.preferences.apiToken.isNotBlank() && state.allFavorites.isEmpty() && !state.isInitializing) {
-            item {
-                Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Button(onClick = onOpenLibrary, modifier = Modifier.fillMaxWidth()) {
-                        Text("Bibliothek & Radio öffnen")
-                    }
-                }
-            }
         }
     }
 }
@@ -449,7 +475,6 @@ fun HomeScreen(
 @Composable
 private fun QuickTileCard(
     favorite: FavoriteItem,
-    backendUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -466,7 +491,6 @@ private fun QuickTileCard(
         ) {
             ArtworkImage(
                 rawUrl = favorite.albumArtUrl,
-                backendUrl = backendUrl,
                 contentDescription = favorite.title,
                 cornerRadius = 12.dp,
                 modifier = Modifier.size(62.dp),

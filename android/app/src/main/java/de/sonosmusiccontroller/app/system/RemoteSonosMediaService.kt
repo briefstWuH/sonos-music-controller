@@ -22,7 +22,6 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import de.sonosmusiccontroller.app.MainActivity
 import de.sonosmusiccontroller.app.SonosApp
-import de.sonosmusiccontroller.app.data.api.UrlUtils
 import de.sonosmusiccontroller.app.data.model.DeviceStatus
 import de.sonosmusiccontroller.app.data.repository.SonosRepository
 import kotlinx.coroutines.CoroutineScope
@@ -74,10 +73,7 @@ class RemoteSonosMediaService : MediaSessionService() {
 
         serviceScope.launch {
             app.repository.activeStatus.collectLatest { status ->
-                val resolvedArt = UrlUtils.resolveMediaUrl(
-                    status?.currentTrack?.albumArtUrl,
-                    app.credentialStore.current().backendUrl,
-                )
+                val resolvedArt = status?.currentTrack?.albumArtUrl?.takeIf { it.isNotBlank() }
                 if (resolvedArt != lastArtworkUrl) {
                     lastArtworkUrl = resolvedArt
                     cachedArtworkBytes = if (resolvedArt != null) {

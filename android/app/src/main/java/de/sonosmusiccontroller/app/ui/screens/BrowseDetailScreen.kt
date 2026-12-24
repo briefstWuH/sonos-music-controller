@@ -55,7 +55,6 @@ import de.sonosmusiccontroller.app.ui.state.BrowseLevel
 @Composable
 fun BrowseDetailScreen(
     level: BrowseLevel,
-    backendUrl: String,
     onBack: () -> Unit,
     onOpenContainer: (MusicItem) -> Unit,
     onPlayItem: (MusicItem, String, Boolean) -> Unit,
@@ -153,7 +152,6 @@ fun BrowseDetailScreen(
                     items(level.items, key = { "${it.service}_${it.id}" }) { item ->
                         MusicItemRow(
                             item = item,
-                            backendUrl = backendUrl,
                             onRowClick = {
                                 if (item.canEnumerate) onOpenContainer(item) else onPlayItem(item, "play_now", false)
                             },
@@ -172,7 +170,6 @@ fun BrowseDetailScreen(
 @Composable
 fun MusicItemRow(
     item: MusicItem,
-    backendUrl: String,
     onRowClick: () -> Unit,
     onPlayNow: () -> Unit,
     onPlayNext: () -> Unit,
@@ -196,7 +193,6 @@ fun MusicItemRow(
         ) {
             ArtworkImage(
                 rawUrl = item.albumArtUrl,
-                backendUrl = backendUrl,
                 contentDescription = item.title,
                 cornerRadius = 10.dp,
                 modifier = Modifier.size(54.dp),

@@ -53,8 +53,8 @@ object Formatters {
     fun sourceLabel(source: String?): String {
         return when (source?.lowercase(Locale.ROOT)) {
             "amazon", "amazon_music" -> "Amazon Music"
+            "spotify" -> "Spotify"
             "radio", "tunein" -> "Radio"
-            "local", "local_media" -> "Lokal"
             "sonos", "queue" -> "Sonos"
             "line_in", "tv" -> "Eingang / TV"
             null, "" -> "Wiedergabe"

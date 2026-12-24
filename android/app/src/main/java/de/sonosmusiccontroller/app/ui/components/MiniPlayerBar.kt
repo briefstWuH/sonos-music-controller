@@ -36,7 +36,6 @@ import de.sonosmusiccontroller.app.data.model.DeviceStatus
 @Composable
 fun MiniPlayerBar(
     status: DeviceStatus?,
-    backendUrl: String,
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -74,7 +73,6 @@ fun MiniPlayerBar(
                 ) {
                     ArtworkImage(
                         rawUrl = track?.albumArtUrl,
-                        backendUrl = backendUrl,
                         contentDescription = track?.title,
                         cornerRadius = 10.dp,
                         modifier = Modifier.size(48.dp),

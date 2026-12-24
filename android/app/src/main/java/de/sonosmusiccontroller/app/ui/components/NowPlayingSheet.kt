@@ -61,7 +61,6 @@ import de.sonosmusiccontroller.app.ui.format.Formatters
 @Composable
 fun NowPlayingSheet(
     status: DeviceStatus,
-    backendUrl: String,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onStop: () -> Unit,
@@ -129,7 +128,6 @@ fun NowPlayingSheet(
 
             ArtworkImage(
                 rawUrl = track?.albumArtUrl,
-                backendUrl = backendUrl,
                 contentDescription = track?.title,
                 cornerRadius = 24.dp,
                 modifier = Modifier

@@ -4,10 +4,7 @@ import de.sonosmusiccontroller.app.data.model.AmazonAuthStatus
 import de.sonosmusiccontroller.app.data.model.DeviceInfo
 import de.sonosmusiccontroller.app.data.model.DeviceStatus
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
-import de.sonosmusiccontroller.app.data.model.HealthResponse
-import de.sonosmusiccontroller.app.data.model.LocalTrack
 import de.sonosmusiccontroller.app.data.model.MusicItem
-import de.sonosmusiccontroller.app.data.model.MusicServiceInfo
 import de.sonosmusiccontroller.app.data.model.QueueItem
 import de.sonosmusiccontroller.app.data.model.RadioStation
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
@@ -30,16 +27,14 @@ data class MainUiState(
     val preferences: AppPreferences = AppPreferences(),
     val isInitializing: Boolean = true,
     val isRefreshing: Boolean = false,
-    val socketConnected: Boolean = false,
-    val health: HealthResponse? = null,
-    val healthCheckInProgress: Boolean = false,
-    val healthCheckError: String? = null,
+    val pollingActive: Boolean = false,
     val devices: List<DeviceInfo> = emptyList(),
     val groups: List<SpeakerGroup> = emptyList(),
     val selectedDeviceId: String = "",
     val activeStatus: DeviceStatus? = null,
     val soundSettings: SoundSettings? = null,
     val isDiscovering: Boolean = false,
+    val isSavingSpeaker: Boolean = false,
 
     // Queue
     val queueItems: List<QueueItem> = emptyList(),
@@ -50,7 +45,6 @@ data class MainUiState(
     val amazonAuth: AmazonAuthStatus = AmazonAuthStatus(),
     val amazonAuthPromptVisible: Boolean = false,
     val amazonAuthBusy: Boolean = false,
-    val musicServices: List<MusicServiceInfo> = emptyList(),
     val searchQuery: String = "",
     val selectedCategory: String = "all",
     val searchCategories: List<String> = DEFAULT_SEARCH_CATEGORIES,
@@ -60,7 +54,7 @@ data class MainUiState(
     val searchPerformed: Boolean = false,
     val searchError: String? = null,
 
-    // Browse drill-down stack (used both in Search drill-down and Amazon Library)
+    // Browse drill-down stack
     val browseStack: List<BrowseLevel> = emptyList(),
     val amazonLibraryItems: List<MusicItem> = emptyList(),
     val amazonLibraryLoading: Boolean = false,
@@ -77,15 +71,6 @@ data class MainUiState(
     val radioLoading: Boolean = false,
     val radioValidationResult: ValidateRadioResponse? = null,
     val radioValidating: Boolean = false,
-
-    // Local Media
-    val localMediaEnabled: Boolean = false,
-    val localMediaDir: String = "",
-    val localTracks: List<LocalTrack> = emptyList(),
-    val localTotal: Int = 0,
-    val localQuery: String = "",
-    val localLoading: Boolean = false,
-    val localScanning: Boolean = false,
 
     // Modals & notifications
     val nowPlayingOpen: Boolean = false,

@@ -4,25 +4,25 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class ApiErrorDetail(
-    val code: String = "UNKNOWN",
-    val message: String = "Unbekannter Fehler",
+data class ConfiguredSpeaker(
+    @SerialName("ip_address") val ipAddress: String,
+    @SerialName("custom_name") val customName: String? = null,
+    @SerialName("cached_uid") val cachedUid: String? = null,
+    @SerialName("cached_room_name") val cachedRoomName: String? = null,
+    @SerialName("cached_model") val cachedModel: String? = null,
 )
 
 @Serializable
-data class ApiErrorEnvelope(
-    val error: ApiErrorDetail? = null,
-    val detail: String? = null,
+data class AmazonTokenPair(
+    @SerialName("auth_token") val authToken: String,
+    @SerialName("private_key") val privateKey: String,
 )
 
 @Serializable
-data class HealthResponse(
-    val status: String = "unknown",
-    val version: String = "",
-    @SerialName("soco_version") val socoVersion: String = "",
-    @SerialName("amazon_authenticated") val amazonAuthenticated: Boolean = false,
-    @SerialName("devices_known") val devicesKnown: Int = 0,
-    @SerialName("upnp_events_active") val upnpEventsActive: Boolean = false,
+data class PendingAmazonLink(
+    @SerialName("link_code") val linkCode: String,
+    @SerialName("link_device_id") val linkDeviceId: String,
+    @SerialName("reg_url") val regUrl: String,
 )
 
 @Serializable
@@ -41,6 +41,8 @@ data class DeviceInfo(
     val mute: Boolean = false,
     @SerialName("group_id") val groupId: String = "",
     @SerialName("group_members") val groupMembers: List<String> = emptyList(),
+    @SerialName("custom_name") val customName: String? = null,
+    @SerialName("is_configured") val isConfigured: Boolean = false,
 )
 
 @Serializable
@@ -58,18 +60,6 @@ data class SpeakerGroup(
 data class DeviceListResponse(
     val devices: List<DeviceInfo> = emptyList(),
     val groups: List<SpeakerGroup> = emptyList(),
-)
-
-@Serializable
-data class ManualDeviceRequest(
-    @SerialName("ip_address") val ipAddress: String,
-    @SerialName("room_name") val roomName: String? = null,
-)
-
-@Serializable
-data class CreateGroupRequest(
-    @SerialName("coordinator_id") val coordinatorId: String,
-    @SerialName("member_ids") val memberIds: List<String>,
 )
 
 @Serializable
@@ -133,34 +123,6 @@ data class DeviceStatus(
 }
 
 @Serializable
-data class SeekRequest(
-    @SerialName("position_seconds") val positionSeconds: Int,
-)
-
-@Serializable
-data class VolumeRequest(
-    val volume: Int? = null,
-    val delta: Int? = null,
-)
-
-@Serializable
-data class MuteRequest(
-    val mute: Boolean,
-)
-
-@Serializable
-data class ModeRequest(
-    val shuffle: Boolean? = null,
-    val repeat: String? = null,
-    val crossfade: Boolean? = null,
-)
-
-@Serializable
-data class SleepTimerRequest(
-    val seconds: Int? = null,
-)
-
-@Serializable
 data class QueueItem(
     val index: Int,
     val title: String = "",
@@ -180,50 +142,19 @@ data class QueueResponse(
 )
 
 @Serializable
-data class AddQueueRequest(
-    val uri: String,
-    val title: String,
-    val artist: String? = null,
-    val album: String? = null,
-    @SerialName("album_art_url") val albumArtUrl: String? = null,
-    val meta: String? = null,
-    @SerialName("play_next") val playNext: Boolean? = null,
-    val position: Int? = null,
-)
-
-@Serializable
-data class QueueMutationResponse(
-    val ok: Boolean = true,
-    @SerialName("device_id") val deviceId: String? = null,
-    @SerialName("queue_position") val queuePosition: Int? = null,
-    val position: Int? = null,
-    val total: Int? = null,
-    val message: String? = null,
-    val items: List<QueueItem> = emptyList(),
-)
-
-@Serializable
-data class QueuePlayRequest(
-    val index: Int,
-)
-
-@Serializable
-data class QueueReorderRequest(
-    @SerialName("from_index") val fromIndex: Int,
-    @SerialName("to_index") val toIndex: Int,
-)
-
-@Serializable
-data class SaveQueueRequest(
-    val title: String,
-)
-
-@Serializable
 data class SaveQueueResponse(
     val ok: Boolean = true,
-    @SerialName("saved_as") val savedAs: String = "local_playlist",
+    @SerialName("saved_as") val savedAs: String = "sonos_playlist",
     val title: String = "",
     val id: String = "",
+)
+
+@Serializable
+data class SavedPlaylist(
+    val id: String,
+    val title: String,
+    val items: List<QueueItem> = emptyList(),
+    @SerialName("created_at") val createdAt: String = "",
 )
 
 @Serializable
@@ -242,20 +173,6 @@ data class AmazonAuthBeginResponse(
     @SerialName("reg_url") val regUrl: String,
     @SerialName("link_code") val linkCode: String? = null,
     val message: String = "",
-)
-
-@Serializable
-data class MusicServiceInfo(
-    val name: String,
-    @SerialName("service_id") val serviceId: String,
-    @SerialName("auth_type") val authType: String = "",
-    val connected: Boolean = false,
-    @SerialName("search_categories") val searchCategories: List<String> = emptyList(),
-)
-
-@Serializable
-data class MusicServicesResponse(
-    val services: List<MusicServiceInfo> = emptyList(),
 )
 
 @Serializable
@@ -285,20 +202,6 @@ data class MusicListResponse(
 )
 
 @Serializable
-data class PlayMusicRequest(
-    @SerialName("device_id") val deviceId: String,
-    val service: String,
-    @SerialName("item_id") val itemId: String,
-    @SerialName("item_type") val itemType: String,
-    val title: String,
-    val artist: String? = null,
-    val album: String? = null,
-    @SerialName("album_art_url") val albumArtUrl: String? = null,
-    val action: String = "play_now",
-    val shuffle: Boolean = false,
-)
-
-@Serializable
 data class FavoriteItem(
     val id: String,
     val source: String = "custom",
@@ -316,47 +219,6 @@ data class FavoriteItem(
 )
 
 @Serializable
-data class FavoritesResponse(
-    @SerialName("sonos_favorites") val sonosFavorites: List<FavoriteItem> = emptyList(),
-    @SerialName("custom_favorites") val customFavorites: List<FavoriteItem> = emptyList(),
-)
-
-@Serializable
-data class CreateFavoriteRequest(
-    val title: String,
-    val subtitle: String? = null,
-    val kind: String = "music_item",
-    val uri: String? = null,
-    @SerialName("album_art_url") val albumArtUrl: String? = null,
-    @SerialName("is_quick_tile") val isQuickTile: Boolean = false,
-    @SerialName("item_id") val itemId: String? = null,
-    @SerialName("item_type") val itemType: String? = null,
-    val service: String? = null,
-    val meta: String? = null,
-)
-
-@Serializable
-data class UpdateFavoriteRequest(
-    val title: String? = null,
-    val subtitle: String? = null,
-    val kind: String? = null,
-    val uri: String? = null,
-    @SerialName("album_art_url") val albumArtUrl: String? = null,
-    @SerialName("is_quick_tile") val isQuickTile: Boolean? = null,
-    @SerialName("item_id") val itemId: String? = null,
-    @SerialName("item_type") val itemType: String? = null,
-    val service: String? = null,
-    val meta: String? = null,
-)
-
-@Serializable
-data class PlayFavoriteRequest(
-    @SerialName("device_id") val deviceId: String,
-    @SerialName("favorite_id") val favoriteId: String,
-    val source: String = "custom",
-)
-
-@Serializable
 data class RecentPlayItem(
     val id: String,
     val title: String,
@@ -368,11 +230,6 @@ data class RecentPlayItem(
     val uri: String? = null,
     @SerialName("album_art_url") val albumArtUrl: String? = null,
     @SerialName("played_at") val playedAt: String = "",
-)
-
-@Serializable
-data class RecentPlaysResponse(
-    val items: List<RecentPlayItem> = emptyList(),
 )
 
 @Serializable
@@ -389,46 +246,11 @@ data class RadioStation(
 )
 
 @Serializable
-data class RadioListResponse(
-    val stations: List<RadioStation> = emptyList(),
-)
-
-@Serializable
-data class CreateRadioRequest(
-    val name: String,
-    @SerialName("stream_url") val streamUrl: String,
-    @SerialName("logo_url") val logoUrl: String? = null,
-    val genre: String? = null,
-    @SerialName("validate_stream") val validateStream: Boolean = true,
-)
-
-@Serializable
-data class UpdateRadioRequest(
-    val name: String? = null,
-    @SerialName("stream_url") val streamUrl: String? = null,
-    @SerialName("logo_url") val logoUrl: String? = null,
-    val genre: String? = null,
-)
-
-@Serializable
-data class ValidateRadioRequest(
-    @SerialName("stream_url") val streamUrl: String,
-)
-
-@Serializable
 data class ValidateRadioResponse(
     val valid: Boolean = false,
     @SerialName("content_type") val contentType: String? = null,
     @SerialName("status_code") val statusCode: Int? = null,
     val error: String? = null,
-)
-
-@Serializable
-data class PlayRadioRequest(
-    @SerialName("device_id") val deviceId: String,
-    @SerialName("station_id") val stationId: String? = null,
-    @SerialName("stream_url") val streamUrl: String? = null,
-    val name: String? = null,
 )
 
 @Serializable
@@ -439,49 +261,9 @@ data class ImportSonosRadioResponse(
 )
 
 @Serializable
-data class LocalTrack(
-    val id: String,
-    val title: String,
-    val artist: String = "",
-    val album: String = "",
-    @SerialName("duration_seconds") val durationSeconds: Int = 0,
-    val format: String = "",
-    @SerialName("size_bytes") val sizeBytes: Long = 0,
-    @SerialName("has_cover") val hasCover: Boolean = false,
-    @SerialName("cover_url") val coverUrl: String? = null,
-)
-
-@Serializable
-data class LocalMediaResponse(
-    val enabled: Boolean = false,
-    @SerialName("media_dir") val mediaDir: String = "",
-    val total: Int = 0,
-    val tracks: List<LocalTrack> = emptyList(),
-)
-
-@Serializable
-data class LocalMediaScanResponse(
-    val scanned: Int = 0,
-    val tracks: Int = 0,
-)
-
-@Serializable
-data class PlayLocalMediaRequest(
-    @SerialName("device_id") val deviceId: String,
-    @SerialName("track_id") val trackId: String,
-    val action: String = "play_now",
-)
-
-@Serializable
 data class PlayResult(
     val ok: Boolean = true,
     @SerialName("device_id") val deviceId: String = "",
     val message: String = "",
     val status: DeviceStatus? = null,
-)
-
-@Serializable
-data class OkResponse(
-    val ok: Boolean = true,
-    val message: String? = null,
 )

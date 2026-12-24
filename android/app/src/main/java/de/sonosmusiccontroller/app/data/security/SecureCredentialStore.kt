@@ -4,10 +4,14 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import de.sonosmusiccontroller.app.data.api.UrlUtils
+import de.sonosmusiccontroller.app.data.api.NetworkClientFactory
+import de.sonosmusiccontroller.app.data.direct.AmazonTokenStore
+import de.sonosmusiccontroller.app.data.model.AmazonTokenPair
+import de.sonosmusiccontroller.app.data.model.PendingAmazonLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -21,21 +25,19 @@ enum class ThemeMode {
 }
 
 data class AppPreferences(
-    val backendUrl: String = SecureCredentialStore.DEFAULT_TAILSCALE_URL,
-    val apiToken: String = "",
     val selectedDeviceId: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
-) {
-    val isConfigured: Boolean
-        get() = backendUrl.isNotBlank() && UrlUtils.isValidBackendUrl(backendUrl)
-}
+)
 
 /**
- * Speichert das API-Token verschluesselt per Android Keystore AES-256-GCM.
- * Es wird bewusst kein veraltetes EncryptedSharedPreferences verwendet.
+ * Speichert Amazon-Music-Tokens und offene AppLink-Verknuepfungsdaten verschluesselt
+ * per Android Keystore AES-256-GCM (ohne veraltetes EncryptedSharedPreferences).
  */
-class SecureCredentialStore(context: Context) {
+class SecureCredentialStore(
+    context: Context,
+    private val json: Json = NetworkClientFactory.json,
+) : AmazonTokenStore {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -43,39 +45,6 @@ class SecureCredentialStore(context: Context) {
     val preferences: StateFlow<AppPreferences> = _preferences.asStateFlow()
 
     fun current(): AppPreferences = _preferences.value
-
-    fun updateBackendUrl(rawUrl: String) {
-        val normalized = UrlUtils.normalizeBackendUrl(rawUrl)
-        prefs.edit().putString(KEY_BACKEND_URL, normalized).apply()
-        _preferences.value = _preferences.value.copy(backendUrl = normalized)
-    }
-
-    fun updateApiToken(token: String) {
-        val cleaned = token.trim()
-        if (cleaned.isEmpty()) {
-            prefs.edit().remove(KEY_API_TOKEN_ENC).apply()
-        } else {
-            val encrypted = encrypt(cleaned)
-            prefs.edit().putString(KEY_API_TOKEN_ENC, encrypted).apply()
-        }
-        _preferences.value = _preferences.value.copy(apiToken = cleaned)
-    }
-
-    fun updateConnection(rawUrl: String, token: String) {
-        val normalized = UrlUtils.normalizeBackendUrl(rawUrl)
-        val cleanedToken = token.trim()
-        val editor = prefs.edit().putString(KEY_BACKEND_URL, normalized)
-        if (cleanedToken.isEmpty()) {
-            editor.remove(KEY_API_TOKEN_ENC)
-        } else {
-            editor.putString(KEY_API_TOKEN_ENC, encrypt(cleanedToken))
-        }
-        editor.apply()
-        _preferences.value = _preferences.value.copy(
-            backendUrl = normalized,
-            apiToken = cleanedToken,
-        )
-    }
 
     fun updateSelectedDeviceId(deviceId: String) {
         prefs.edit().putString(KEY_SELECTED_DEVICE_ID, deviceId).apply()
@@ -92,21 +61,47 @@ class SecureCredentialStore(context: Context) {
         _preferences.value = _preferences.value.copy(dynamicColor = enabled)
     }
 
+    override fun loadTokens(): AmazonTokenPair? {
+        val raw = prefs.getString(KEY_AMAZON_TOKENS_ENC, null) ?: return null
+        val decrypted = decryptOrClear(raw, KEY_AMAZON_TOKENS_ENC) ?: return null
+        return runCatching {
+            json.decodeFromString(AmazonTokenPair.serializer(), decrypted)
+        }.getOrNull()
+    }
+
+    override fun saveTokens(tokens: AmazonTokenPair) {
+        val encoded = json.encodeToString(AmazonTokenPair.serializer(), tokens)
+        prefs.edit().putString(KEY_AMAZON_TOKENS_ENC, encrypt(encoded)).apply()
+    }
+
+    override fun clearTokens() {
+        prefs.edit().remove(KEY_AMAZON_TOKENS_ENC).apply()
+    }
+
+    override fun loadPendingLink(): PendingAmazonLink? {
+        val raw = prefs.getString(KEY_AMAZON_PENDING_ENC, null) ?: return null
+        val decrypted = decryptOrClear(raw, KEY_AMAZON_PENDING_ENC) ?: return null
+        return runCatching {
+            json.decodeFromString(PendingAmazonLink.serializer(), decrypted)
+        }.getOrNull()
+    }
+
+    override fun savePendingLink(link: PendingAmazonLink) {
+        val encoded = json.encodeToString(PendingAmazonLink.serializer(), link)
+        prefs.edit().putString(KEY_AMAZON_PENDING_ENC, encrypt(encoded)).apply()
+    }
+
+    override fun clearPendingLink() {
+        prefs.edit().remove(KEY_AMAZON_PENDING_ENC).apply()
+    }
+
     private fun loadPreferences(): AppPreferences {
-        val savedUrl = prefs.getString(KEY_BACKEND_URL, null)
-            ?.takeIf { it.isNotBlank() }
-            ?.let(UrlUtils::normalizeBackendUrl)
-            ?: DEFAULT_TAILSCALE_URL
-        val encryptedToken = prefs.getString(KEY_API_TOKEN_ENC, null)
-        val token = if (!encryptedToken.isNullOrBlank()) decryptOrClear(encryptedToken) else ""
         val selectedDeviceId = prefs.getString(KEY_SELECTED_DEVICE_ID, "") ?: ""
         val themeMode = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
         val dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
         return AppPreferences(
-            backendUrl = savedUrl,
-            apiToken = token,
             selectedDeviceId = selectedDeviceId,
             themeMode = themeMode,
             dynamicColor = dynamicColor,
@@ -141,10 +136,10 @@ class SecureCredentialStore(context: Context) {
         return "$ivB64:$ctB64"
     }
 
-    private fun decryptOrClear(payload: String): String {
+    private fun decryptOrClear(payload: String, prefKey: String): String? {
         return try {
             val parts = payload.split(":")
-            if (parts.size != 2) throw IllegalArgumentException("Ungueltiges Token-Format")
+            if (parts.size != 2) throw IllegalArgumentException("Ungültiges Format")
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
@@ -152,23 +147,20 @@ class SecureCredentialStore(context: Context) {
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), spec)
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         } catch (_: Exception) {
-            prefs.edit().remove(KEY_API_TOKEN_ENC).apply()
-            ""
+            prefs.edit().remove(prefKey).apply()
+            null
         }
     }
 
     companion object {
-        const val DEFAULT_TAILSCALE_URL = "https://mein-host.ts.net:8448"
-        const val DEFAULT_LAN_URL = "http://192.168.1.100:8780"
-
         private const val PREFS_NAME = "sonos_controller_secure_prefs"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val KEY_ALIAS = "sonos_controller_api_token_key_v1"
+        private const val KEY_ALIAS = "sonos_controller_amazon_key_v2"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
 
-        private const val KEY_BACKEND_URL = "backend_url"
-        private const val KEY_API_TOKEN_ENC = "api_token_gcm"
+        private const val KEY_AMAZON_TOKENS_ENC = "amazon_tokens_gcm"
+        private const val KEY_AMAZON_PENDING_ENC = "amazon_pending_gcm"
         private const val KEY_SELECTED_DEVICE_ID = "selected_device_id"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"

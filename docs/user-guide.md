@@ -1,38 +1,34 @@
 # Benutzeranleitung – Sonos Music Controller
 
-Die App ist in fünf Hauptbereiche unterteilt (unten auf dem Smartphone, links als Navigationsleiste auf Tablets). Am unteren Rand bleibt der **Mini-Player** dauerhaft sichtbar; ein Tippen öffnet die vollständige Wiedergabeansicht.
+Die App läuft vollständig eigenständig auf deinem Smartphone – ohne PC-Server.
 
 ## 1. Start
-- Aktiven Lautsprecher wechseln oder Verbindung prüfen.
-- Großes Albumcover, Titel, Interpret, Quelle, Play/Pause, Vor/Zurück, Lautstärkeregler und Stummschaltung.
-- **Schnellstart-Kacheln:** Eigene angepinnte Favoriten mit einem Tipp starten.
-- **Favoriten** & **Zuletzt abgespielt** für direkten Zugriff.
+- Aktiven Lautsprecher wechseln oder beim ersten Start direkt eine Sonos-Box per IP oder WLAN-Suche hinzufügen.
+- Albumcover, Titel, Interpret, Quelle, Play/Pause, Vor/Zurück, Lautstärkeregler und Stummschaltung.
+- **Schnellstart-Kacheln**, **Favoriten** und **Zuletzt abgespielt**.
 
 ## 2. Suche (Amazon Music)
-- **Amazon-Konto:** Statusanzeige mit Buttons zum Verbinden, Abschließen der Verknüpfung, Erneut verbinden oder Abmelden.
-- **Kategorien:** Dynamisch aus Amazon SMAPI ermittelt (`Alle`, `Titel`, `Alben`, `Playlists`, `Interpreten`, `Podcasts`, `Episoden`).
-- **Aktionen pro Treffer:** Direkt abspielen, als Nächstes abspielen, zur Warteschlange hinzufügen, als Favorit speichern oder Playlist/Album/Interpret öffnen.
+- Amazon Music direkt in der App per Browser-AppLink verbinden, aktualisieren oder abmelden.
+- Dynamisch ermittelte Suchkategorien (`Alle`, `Titel`, `Alben`, `Playlists`, `Interpreten`, `Podcasts`, `Episoden`).
+- Aktionen pro Treffer: Direkt abspielen, als Nächstes abspielen, zur Warteschlange hinzufügen, als Favorit speichern oder Playlist/Album/Interpret öffnen.
 
 ## 3. Bibliothek & Favoriten
-- **Sonos-Favoriten:** Alle auf dem Lautsprecher gespeicherten Favoriten (nicht direkt abspielbare Ordner wie `FV:2/6` sind entsprechend markiert).
-- **Meine Favoriten:** Eigene Favoriten anlegen, bearbeiten, löschen und als Schnellstart-Kachel anpinnen.
-- **Radio:** Eigene MP3-/AAC-Stream-URLs hinzufügen, vorab prüfen, abspielen oder vorhandene Sonos-TuneIn-Favoriten importieren.
-- **Amazon-Bibliothek:** Persönliche Playlists, Alben, Interpreten und Titel direkt durchsuchen.
-- **Lokal:** Musikdateien aus dem konfigurierten Lubuntu-Musikordner (Standard `~/Music`) durchsuchen und abspielen.
+- **Sonos-Favoriten:** Direkt vom Lautsprecher geladen (nicht direkt abspielbare Ordner sind entsprechend markiert).
+- **Meine Favoriten:** Lokal auf dem Smartphone anlegen, bearbeiten, löschen und als Schnellstart-Kachel anpinnen.
+- **Radio:** Eigene MP3-/AAC-Stream-URLs hinzufügen, vorab prüfen, abspielen oder Sonos-TuneIn-Favoriten importieren.
+- **Amazon-Bibliothek:** Persönliche Playlists, Alben, Interpreten und Titel durchsuchen.
 
 ## 4. Warteschlange
-- Aktuellen Titel hervorgehoben sehen und beliebige Titel direkt starten.
-- Reihenfolge per Gedrückthalten & Ziehen (Drag-and-Drop) oder Pfeiltasten ändern.
-- Einzelne Titel entfernen, Warteschlange leeren oder als Playlist speichern.
+- Aktuellen Titel sehen, Titel direkt starten, entfernen, per Drag-and-Drop oder Pfeilen sortieren, leeren oder als Sonos-Playlist speichern.
+- Sicheres Ersetzen: Vor dem Leeren prüft die App über Amazon SMAPI, ob der neue Eintrag auflösbar ist.
 
 ## 5. Lautsprecher & Einstellungen
-- **Lautsprecher:** Automatische Suche (SSDP) oder manuelle IP-Eingabe, Raumname, IP, Modell, Firmware, Online-Status, Lautstärke.
-- **Gruppen:** Lautsprechergruppen erstellen, Mitglieder entfernen/auflösen und Gruppenlautstärke regeln.
-- **Klang:** Bass, Höhen, Balance und Loudness (nicht unterstützte Funktionen werden automatisch ausgeblendet/deaktiviert).
-- **Einstellungen:** Backend-URL, API-Token, Verbindungstest, Design (Hell/Dunkel/System), dynamische Material-You-Farben und Amazon-Konto.
+- **Sonos-Boxen konfigurieren:** Boxen per IP hinzufügen, bearbeiten, löschen, live testen oder per SSDP im WLAN suchen.
+- **Gruppen:** Lautsprechergruppen erstellen, Mitglieder lösen und Gruppenlautstärke/-mute steuern.
+- **Klang:** Bass, Höhen, Balance und Loudness (nicht unterstützte Funktionen werden automatisch deaktiviert/ausgeblendet).
+- **Design & Konto:** Hell/Dunkel/System, dynamische Material-You-Farben und Amazon-Music-Konto verwalten.
 
 ## Android-Systemintegration
-- **Benachrichtigung & Sperrbildschirm:** Mediensteuerung über Media3 Remote-MediaSession.
-- **Lautstärketasten:** Im Vordergrund steuern die physischen Tasten direkt den aktiven Sonos-Lautsprecher.
-- **Widget & Quick-Settings-Kachel:** Schnelle Wiedergabesteuerung direkt vom Startbildschirm bzw. den Schnelleinstellungen.
-- **App-Shortcuts:** Langes Drücken des App-Icons startet direkt gespeicherte Favoriten.
+- Benachrichtigungs- & Sperrbildschirmsteuerung über Media3 Remote-`MediaSessionService` (kein lokales Audio-Decoding, kein dauerhaftes Wakelock).
+- Physische Lautstärketasten steuern im Vordergrund direkt den aktiven Sonos-Lautsprecher.
+- Startbildschirm-Widget, Quick-Settings-Kachel und dynamische App-Shortcuts für Favoriten.

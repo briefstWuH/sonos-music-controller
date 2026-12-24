@@ -9,15 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -26,13 +23,10 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Verified
@@ -40,8 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,17 +55,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
-import de.sonosmusiccontroller.app.data.model.LocalTrack
 import de.sonosmusiccontroller.app.data.model.MusicItem
 import de.sonosmusiccontroller.app.data.model.RadioStation
+import de.sonosmusiccontroller.app.data.model.ValidateRadioResponse
 import de.sonosmusiccontroller.app.ui.components.AmazonStatusCard
 import de.sonosmusiccontroller.app.ui.components.ArtworkImage
 import de.sonosmusiccontroller.app.ui.components.EmptyStateCard
-import de.sonosmusiccontroller.app.ui.format.Formatters
 import de.sonosmusiccontroller.app.ui.state.MainUiState
 
 @Composable
@@ -101,21 +91,17 @@ fun LibraryScreen(
     onCompleteAmazonAuth: () -> Unit,
     onLogoutAmazonAuth: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onRefreshLocal: (String) -> Unit,
-    onScanLocal: () -> Unit,
-    onPlayLocal: (LocalTrack, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tabs = listOf("Sonos", "Favoriten", "Radio", "Amazon", "Lokal")
+    val tabs = listOf("Sonos-Favoriten", "Meine Favoriten", "Radio", "Amazon-Bibliothek")
     var selectedTab by remember { mutableIntStateOf(0) }
     var showCreateFavDialog by remember { mutableStateOf(false) }
     var editingFavorite by remember { mutableStateOf<FavoriteItem?>(null) }
     var showCreateRadioDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedTab) {
-        when (selectedTab) {
-            3 -> if (state.amazonLibraryItems.isEmpty() && state.amazonAuth.authenticated) onLoadAmazonRoot()
-            4 -> if (state.localTracks.isEmpty()) onRefreshLocal(state.localQuery)
+        if (selectedTab == 3 && state.amazonLibraryItems.isEmpty() && state.amazonAuth.authenticated) {
+            onLoadAmazonRoot()
         }
     }
 
@@ -123,7 +109,6 @@ fun LibraryScreen(
     if (selectedTab == 3 && activeBrowseLevel != null) {
         BrowseDetailScreen(
             level = activeBrowseLevel,
-            backendUrl = state.preferences.backendUrl,
             onBack = onPopBrowse,
             onOpenContainer = onOpenBrowseItem,
             onPlayItem = onPlayMusicItem,
@@ -153,7 +138,6 @@ fun LibraryScreen(
                             0, 1 -> onRefreshFavorites()
                             2 -> onRefreshRadio()
                             3 -> onLoadAmazonRoot()
-                            4 -> onRefreshLocal(state.localQuery)
                         }
                     },
                     modifier = Modifier.size(48.dp),
@@ -178,7 +162,6 @@ fun LibraryScreen(
             when (selectedTab) {
                 0 -> FavoritesListTab(
                     favorites = state.sonosFavorites,
-                    backendUrl = state.preferences.backendUrl,
                     loading = state.favoritesLoading,
                     isCustom = false,
                     emptyTitle = "Keine Sonos-Favoriten",
@@ -190,7 +173,6 @@ fun LibraryScreen(
                 )
                 1 -> FavoritesListTab(
                     favorites = state.customFavorites,
-                    backendUrl = state.preferences.backendUrl,
                     loading = state.favoritesLoading,
                     isCustom = true,
                     emptyTitle = "Noch keine eigenen Favoriten",
@@ -202,7 +184,6 @@ fun LibraryScreen(
                 )
                 2 -> RadioTab(
                     stations = state.radioStations,
-                    backendUrl = state.preferences.backendUrl,
                     loading = state.radioLoading,
                     onPlay = onPlayRadio,
                     onDelete = { onDeleteRadio(it.id) },
@@ -222,12 +203,6 @@ fun LibraryScreen(
                     onCompleteAuth = onCompleteAmazonAuth,
                     onLogout = onLogoutAmazonAuth,
                     onOpenUrl = onOpenUrl,
-                )
-                4 -> LocalMediaTab(
-                    state = state,
-                    onSearch = onRefreshLocal,
-                    onScan = onScanLocal,
-                    onPlay = onPlayLocal,
                 )
             }
         }
@@ -305,7 +280,6 @@ fun LibraryScreen(
 @Composable
 private fun FavoritesListTab(
     favorites: List<FavoriteItem>,
-    backendUrl: String,
     loading: Boolean,
     isCustom: Boolean,
     emptyTitle: String,
@@ -350,7 +324,6 @@ private fun FavoritesListTab(
                         ) {
                             ArtworkImage(
                                 rawUrl = fav.albumArtUrl,
-                                backendUrl = backendUrl,
                                 contentDescription = fav.title,
                                 cornerRadius = 10.dp,
                                 modifier = Modifier.size(52.dp),
@@ -404,7 +377,6 @@ private fun FavoritesListTab(
 @Composable
 private fun RadioTab(
     stations: List<RadioStation>,
-    backendUrl: String,
     loading: Boolean,
     onPlay: (RadioStation) -> Unit,
     onDelete: (RadioStation) -> Unit,
@@ -417,19 +389,14 @@ private fun RadioTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Row(
+            OutlinedButton(
+                onClick = onImportSonos,
+                enabled = !loading,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
-                    onClick = onImportSonos,
-                    enabled = !loading,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Sonos-Sender importieren")
-                }
+                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sonos TuneIn-Sender importieren")
             }
         }
 
@@ -464,7 +431,6 @@ private fun RadioTab(
                     ) {
                         ArtworkImage(
                             rawUrl = station.logoUrl,
-                            backendUrl = backendUrl,
                             contentDescription = station.name,
                             cornerRadius = 10.dp,
                             fallbackIcon = Icons.Rounded.Radio,
@@ -588,7 +554,6 @@ private fun AmazonLibraryTab(
                 items(state.amazonLibraryItems, key = { "${it.service}_${it.id}" }) { item ->
                     MusicItemRow(
                         item = item,
-                        backendUrl = state.preferences.backendUrl,
                         onRowClick = {
                             if (item.canEnumerate) onOpenItem(item) else onPlayItem(item, "play_now", false)
                         },
@@ -597,152 +562,6 @@ private fun AmazonLibraryTab(
                         onAddToQueue = { onPlayItem(item, "add_to_queue", false) },
                         onAddFavorite = { onAddFavorite(item) },
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalMediaTab(
-    state: MainUiState,
-    onSearch: (String) -> Unit,
-    onScan: () -> Unit,
-    onPlay: (LocalTrack, String) -> Unit,
-) {
-    var query by remember(state.localQuery) { mutableStateOf(state.localQuery) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Lokale Titel filtern …") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(onClick = onScan, enabled = !state.localScanning) {
-                    Text(if (state.localScanning) "Prüft …" else "Scannen")
-                }
-            }
-        }
-
-        when {
-            !state.localMediaEnabled && state.localTracks.isEmpty() && !state.localLoading -> {
-                item {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.MusicNote,
-                        title = "Lokale Musik deaktiviert",
-                        message = "Im Backend ist derzeit kein lokaler Musikordner aktiviert.",
-                    )
-                }
-            }
-            state.localLoading && state.localTracks.isEmpty() -> {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-            }
-            state.localTracks.isEmpty() -> {
-                item {
-                    EmptyStateCard(
-                        icon = Icons.Rounded.MusicNote,
-                        title = "Keine lokalen Titel gefunden",
-                        message = "Starte einen Scan, um Musikdateien vom Server zu indizieren.",
-                        actionLabel = "Jetzt scannen",
-                        onAction = onScan,
-                    )
-                }
-            }
-            else -> {
-                items(state.localTracks, key = { it.id }) { track ->
-                    var menuOpen by remember { mutableStateOf(false) }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPlay(track, "play_now") },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ArtworkImage(
-                                rawUrl = track.coverUrl,
-                                backendUrl = state.preferences.backendUrl,
-                                contentDescription = track.title,
-                                cornerRadius = 10.dp,
-                                modifier = Modifier.size(50.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = listOfNotNull(
-                                        track.artist.ifBlank { null },
-                                        track.format.uppercase().ifBlank { null },
-                                        Formatters.formatDuration(track.durationSeconds).takeIf { track.durationSeconds > 0 },
-                                        Formatters.formatFileSize(track.sizeBytes).takeIf { track.sizeBytes > 0 },
-                                    ).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = { onPlay(track, "play_now") }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Abspielen")
-                            }
-                            Box {
-                                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
-                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Optionen")
-                                }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Jetzt abspielen") },
-                                        onClick = {
-                                            menuOpen = false
-                                            onPlay(track, "play_now")
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Als Nächstes") },
-                                        onClick = {
-                                            menuOpen = false
-                                            onPlay(track, "play_next")
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Zur Warteschlange") },
-                                        onClick = {
-                                            menuOpen = false
-                                            onPlay(track, "add_to_queue")
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -823,7 +642,7 @@ private fun FavoriteDialog(
 @Composable
 private fun AddRadioDialog(
     validating: Boolean,
-    validationResult: de.sonosmusiccontroller.app.data.model.ValidateRadioResponse?,
+    validationResult: ValidateRadioResponse?,
     onValidate: (String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (name: String, streamUrl: String, genre: String?) -> Unit,

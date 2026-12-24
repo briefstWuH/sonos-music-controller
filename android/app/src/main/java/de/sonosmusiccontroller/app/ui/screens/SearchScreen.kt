@@ -57,7 +57,6 @@ fun SearchScreen(
     if (activeBrowseLevel != null) {
         BrowseDetailScreen(
             level = activeBrowseLevel,
-            backendUrl = state.preferences.backendUrl,
             onBack = onPopBrowse,
             onOpenContainer = onOpenBrowseItem,
             onPlayItem = onPlayItem,
@@ -158,7 +157,6 @@ fun SearchScreen(
                 items(state.searchResults, key = { "${it.service}_${it.id}" }) { item ->
                     MusicItemRow(
                         item = item,
-                        backendUrl = state.preferences.backendUrl,
                         onRowClick = {
                             if (item.canEnumerate) onOpenBrowseItem(item) else onPlayItem(item, "play_now", false)
                         },

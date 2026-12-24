@@ -209,7 +209,6 @@ fun QueueScreen(
                                 )
                                 ArtworkImage(
                                     rawUrl = item.albumArtUrl,
-                                    backendUrl = state.preferences.backendUrl,
                                     contentDescription = item.title,
                                     cornerRadius = 8.dp,
                                     modifier = Modifier.size(48.dp),

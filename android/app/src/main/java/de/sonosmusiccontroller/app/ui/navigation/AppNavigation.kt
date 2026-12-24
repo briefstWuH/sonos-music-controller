@@ -102,6 +102,7 @@ fun SonosAppShell(
             AppDestination.HOME -> HomeScreen(
                 state = state,
                 onRefresh = { viewModel.refreshAll() },
+                onDiscover = viewModel::discoverDevices,
                 onSelectDevice = viewModel::selectDevice,
                 onOpenNowPlaying = { viewModel.setNowPlayingOpen(true) },
                 onOpenSoundSettings = { viewModel.setSoundSheetOpen(true) },
@@ -113,7 +114,7 @@ fun SonosAppShell(
                 onPlayFavorite = viewModel::playFavorite,
                 onPlayRecent = viewModel::playRecentItem,
                 onOpenLibrary = { currentTab = AppDestination.LIBRARY },
-                onOpenSettings = { currentTab = AppDestination.DEVICES },
+                onOpenDevices = { currentTab = AppDestination.DEVICES },
                 modifier = modifier,
             )
             AppDestination.SEARCH -> SearchScreen(
@@ -155,9 +156,6 @@ fun SonosAppShell(
                 onCompleteAmazonAuth = viewModel::completeAmazonAuth,
                 onLogoutAmazonAuth = viewModel::logoutAmazonAuth,
                 onOpenUrl = onOpenUrl,
-                onRefreshLocal = viewModel::refreshLocalMedia,
-                onScanLocal = viewModel::scanLocalMedia,
-                onPlayLocal = viewModel::playLocalTrack,
                 modifier = modifier,
             )
             AppDestination.QUEUE -> QueueScreen(
@@ -176,8 +174,9 @@ fun SonosAppShell(
                 onSetVolume = { vol, id -> viewModel.setVolume(vol, id) },
                 onToggleMute = { id -> viewModel.toggleMute(id) },
                 onDiscover = viewModel::discoverDevices,
-                onAddManualDevice = viewModel::addManualDevice,
-                onRemoveManualDevice = viewModel::removeManualDevice,
+                onAddSpeaker = viewModel::addSpeaker,
+                onUpdateSpeaker = viewModel::updateSpeaker,
+                onRemoveSpeaker = viewModel::removeSpeaker,
                 onCreateGroup = viewModel::createGroup,
                 onRemoveGroupMember = viewModel::removeGroupMember,
                 onSetGroupVolume = viewModel::setGroupVolume,
@@ -190,8 +189,6 @@ fun SonosAppShell(
                         balance = balance,
                     )
                 },
-                onSaveConnection = viewModel::saveConnectionSettings,
-                onTestConnection = { viewModel.testConnection(silent = false) },
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetDynamicColor = viewModel::setDynamicColor,
                 onBeginAmazonAuth = viewModel::beginAmazonAuth,
@@ -210,7 +207,6 @@ fun SonosAppShell(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     MiniPlayerBar(
                         status = state.activeStatus,
-                        backendUrl = state.preferences.backendUrl,
                         onOpenNowPlaying = { viewModel.setNowPlayingOpen(true) },
                         onTogglePlayPause = viewModel::togglePlayPause,
                         onNext = viewModel::skipNext,
@@ -256,7 +252,6 @@ fun SonosAppShell(
                         contentBody(Modifier.fillMaxSize())
                         MiniPlayerBar(
                             status = state.activeStatus,
-                            backendUrl = state.preferences.backendUrl,
                             onOpenNowPlaying = { viewModel.setNowPlayingOpen(true) },
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onNext = viewModel::skipNext,
@@ -268,7 +263,6 @@ fun SonosAppShell(
                 contentBody(Modifier.fillMaxSize())
             }
 
-            // Volume HUD pill when pressing hardware volume keys
             AnimatedVisibility(
                 visible = state.volumeHudText != null,
                 enter = fadeIn(),
@@ -294,11 +288,9 @@ fun SonosAppShell(
         }
     }
 
-    // Fullscreen Now-Playing modal sheet
     if (state.nowPlayingOpen && state.activeStatus != null) {
         NowPlayingSheet(
             status = state.activeStatus,
-            backendUrl = state.preferences.backendUrl,
             onDismiss = { viewModel.setNowPlayingOpen(false) },
             onTogglePlayPause = viewModel::togglePlayPause,
             onStop = viewModel::stopPlayback,
@@ -315,7 +307,6 @@ fun SonosAppShell(
         )
     }
 
-    // Sound EQ modal sheet
     if (state.soundSheetOpen) {
         SoundSettingsSheet(
             roomName = state.activeDevice?.name ?: state.activeStatus?.roomName.orEmpty(),
@@ -332,7 +323,6 @@ fun SonosAppShell(
         )
     }
 
-    // Amazon Auth prompt dialog on AMAZON_AUTH_REQUIRED
     if (state.amazonAuthPromptVisible) {
         AmazonAuthPromptDialog(
             status = state.amazonAuth,

@@ -10,77 +10,50 @@ import org.junit.Test
 class UrlUtilsTest {
 
     @Test
-    fun normalizeBackendUrlHandlesSchemeAndTrailingSlash() {
-        assertEquals("https://example.ts.net:8448", UrlUtils.normalizeBackendUrl("https://example.ts.net:8448/"))
-        assertEquals("http://192.168.1.100:8780", UrlUtils.normalizeBackendUrl("  http://192.168.1.100:8780/// "))
-        assertEquals("https://my-host.local:8448", UrlUtils.normalizeBackendUrl("my-host.local:8448/"))
-        assertEquals("", UrlUtils.normalizeBackendUrl("   "))
+    fun validatesIpv4Addresses() {
+        assertTrue(UrlUtils.isValidIpv4("192.168.1.50"))
+        assertTrue(UrlUtils.isValidIpv4("10.0.0.1"))
+        assertTrue(UrlUtils.isValidIpv4("192.168.1.50"))
+        assertFalse(UrlUtils.isValidIpv4("999.1.1.1"))
+        assertFalse(UrlUtils.isValidIpv4("192.168.1"))
+        assertFalse(UrlUtils.isValidIpv4("sonos.local"))
+        assertFalse(UrlUtils.isValidIpv4(""))
     }
 
     @Test
-    fun isValidBackendUrlChecksHttpAndHost() {
-        assertTrue(UrlUtils.isValidBackendUrl("https://mein-host.ts.net:8448"))
-        assertTrue(UrlUtils.isValidBackendUrl("http://192.168.1.100:8780"))
-        assertFalse(UrlUtils.isValidBackendUrl(""))
-        assertFalse(UrlUtils.isValidBackendUrl("ftp://192.168.1.100:21"))
+    fun normalizesIpAddressInput() {
+        assertEquals("192.168.1.50", UrlUtils.normalizeIpAddress("http://192.168.1.50:1400/xml/device_description.xml"))
+        assertEquals("192.168.1.50", UrlUtils.normalizeIpAddress("  192.168.1.50  "))
     }
 
     @Test
-    fun buildWebSocketUrlUsesMatchingSchemeAndEncodesToken() {
-        assertEquals(
-            "wss://host.example:8448/api/v1/events?token=abc%2B123",
-            UrlUtils.buildWebSocketUrl("https://host.example:8448/", "abc+123"),
-        )
-        assertEquals(
-            "ws://192.168.1.100:8780/api/v1/events?token=secret",
-            UrlUtils.buildWebSocketUrl("http://192.168.1.100:8780", "secret"),
-        )
+    fun validatesRadioStreamUrls() {
+        assertTrue(UrlUtils.isValidStreamUrl("https://streams.br.de/bayern3_2.m3u"))
+        assertTrue(UrlUtils.isValidStreamUrl("http://ice1.somafm.com/groovesalad-128-mp3"))
+        assertFalse(UrlUtils.isValidStreamUrl("ftp://example.com/stream.mp3"))
+        assertFalse(UrlUtils.isValidStreamUrl(""))
     }
 
     @Test
-    fun resolveMediaUrlResolvesRelativeAndKeepsAbsolute() {
+    fun resolvesSpeakerRelativeArtworkAgainstSpeakerIp() {
         assertEquals(
-            "https://host.example:8448/api/v1/artwork?url=xyz",
-            UrlUtils.resolveMediaUrl("/api/v1/artwork?url=xyz", "https://host.example:8448/"),
-        )
-        assertEquals(
-            "https://host.example:8448/api/v1/local-media/cover/t1",
-            UrlUtils.resolveMediaUrl("api/v1/local-media/cover/t1", "https://host.example:8448"),
+            "http://192.168.1.50:1400/getaa?s=1&u=abc",
+            UrlUtils.resolveSpeakerArtworkUrl("/getaa?s=1&u=abc", "192.168.1.50"),
         )
         assertEquals(
             "https://m.media-amazon.com/images/cover.jpg",
-            UrlUtils.resolveMediaUrl("https://m.media-amazon.com/images/cover.jpg", "https://host.example:8448"),
+            UrlUtils.resolveSpeakerArtworkUrl("https://m.media-amazon.com/images/cover.jpg", "192.168.1.50"),
         )
-        assertNull(UrlUtils.resolveMediaUrl("  ", "https://host.example:8448"))
+        assertNull(UrlUtils.resolveSpeakerArtworkUrl("  ", "192.168.1.50"))
     }
 
     @Test
-    fun isSameOriginProtectsBearerToken() {
-        assertTrue(
-            UrlUtils.isSameOrigin(
-                "https://host.example:8448/api/v1/artwork?url=1",
-                "https://host.example:8448",
-            )
-        )
-        assertFalse(
-            UrlUtils.isSameOrigin(
-                "https://m.media-amazon.com/cover.jpg",
-                "https://host.example:8448",
-            )
-        )
-        assertFalse(
-            UrlUtils.isSameOrigin(
-                "http://host.example:80/api/v1/devices",
-                "https://host.example:8448",
-            )
-        )
-    }
-
-    @Test
-    fun redactTokenInLogMasksTokenQueryParam() {
-        assertEquals(
-            "GET wss://host/api/v1/events?token=***&foo=bar",
-            UrlUtils.redactTokenInLog("GET wss://host/api/v1/events?token=supersecret123&foo=bar"),
-        )
+    fun redactsAmazonTokensInLogs() {
+        val raw = "<loginToken><token>SECRET_TOK</token><key>SECRET_KEY</key></loginToken>"
+        val redacted = UrlUtils.redactSecretsInLog(raw)
+        assertFalse(redacted.contains("SECRET_TOK"))
+        assertFalse(redacted.contains("SECRET_KEY"))
+        assertTrue(redacted.contains("<token>***</token>"))
+        assertTrue(redacted.contains("<key>***</key>"))
     }
 }

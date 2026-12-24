@@ -7,7 +7,10 @@ import android.os.Build
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import de.sonosmusiccontroller.app.data.api.NetworkClientFactory
-import de.sonosmusiccontroller.app.data.api.SonosEventSocket
+import de.sonosmusiccontroller.app.data.direct.AmazonSmapiClient
+import de.sonosmusiccontroller.app.data.direct.DirectLocalStore
+import de.sonosmusiccontroller.app.data.direct.SonosSoapClient
+import de.sonosmusiccontroller.app.data.direct.SsdpDiscovery
 import de.sonosmusiccontroller.app.data.repository.SonosRepository
 import de.sonosmusiccontroller.app.data.security.SecureCredentialStore
 import de.sonosmusiccontroller.app.system.SonosAppWidgetProvider
@@ -25,8 +28,6 @@ class SonosApp : Application(), ImageLoaderFactory {
         private set
     lateinit var okHttpClient: OkHttpClient
         private set
-    lateinit var eventSocket: SonosEventSocket
-        private set
     lateinit var repository: SonosRepository
         private set
     private lateinit var appImageLoader: ImageLoader
@@ -36,10 +37,19 @@ class SonosApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         credentialStore = SecureCredentialStore(this)
-        okHttpClient = NetworkClientFactory.createOkHttpClient(credentialStore)
-        val apiService = NetworkClientFactory.createApiService(okHttpClient)
-        eventSocket = SonosEventSocket(okHttpClient)
-        repository = SonosRepository(apiService, credentialStore, eventSocket)
+        okHttpClient = NetworkClientFactory.createOkHttpClient()
+        val soapClient = SonosSoapClient(okHttpClient)
+        val ssdpDiscovery = SsdpDiscovery(this)
+        val amazonClient = AmazonSmapiClient(okHttpClient, soapClient, credentialStore)
+        val localStore = DirectLocalStore(this)
+        repository = SonosRepository(
+            okHttpClient = okHttpClient,
+            soapClient = soapClient,
+            ssdpDiscovery = ssdpDiscovery,
+            amazonClient = amazonClient,
+            localStore = localStore,
+            credentialStore = credentialStore,
+        )
         appImageLoader = NetworkClientFactory.createImageLoader(this, okHttpClient)
 
         createNotificationChannel()

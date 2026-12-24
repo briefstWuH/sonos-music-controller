@@ -60,22 +60,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
-import de.sonosmusiccontroller.app.data.api.UrlUtils
 import de.sonosmusiccontroller.app.data.model.AmazonAuthStatus
 import de.sonosmusiccontroller.app.data.model.DeviceInfo
 
 @Composable
 fun ArtworkImage(
     rawUrl: String?,
-    backendUrl: String,
     contentDescription: String?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
     fallbackIcon: ImageVector = Icons.Rounded.MusicNote,
 ) {
-    val resolvedUrl = remember(rawUrl, backendUrl) {
-        UrlUtils.resolveMediaUrl(rawUrl, backendUrl)
-    }
+    val resolvedUrl = rawUrl?.trim()?.takeIf { it.isNotEmpty() }
     val shape = RoundedCornerShape(cornerRadius)
     if (resolvedUrl == null) {
         ArtworkPlaceholder(modifier = modifier.clip(shape), icon = fallbackIcon)

@@ -18,14 +18,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupWork
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,12 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import de.sonosmusiccontroller.app.data.api.UrlUtils
 import de.sonosmusiccontroller.app.data.model.DeviceInfo
 import de.sonosmusiccontroller.app.data.model.SpeakerGroup
-import de.sonosmusiccontroller.app.data.security.SecureCredentialStore
 import de.sonosmusiccontroller.app.data.security.ThemeMode
 import de.sonosmusiccontroller.app.ui.components.AmazonStatusCard
 import de.sonosmusiccontroller.app.ui.components.ClickableBadge
@@ -71,15 +68,14 @@ fun DevicesSettingsScreen(
     onSetVolume: (Int, String) -> Unit,
     onToggleMute: (String) -> Unit,
     onDiscover: () -> Unit,
-    onAddManualDevice: (ip: String, room: String?) -> Unit,
-    onRemoveManualDevice: (String) -> Unit,
+    onAddSpeaker: (ip: String, customName: String?, onDone: (Boolean) -> Unit) -> Unit,
+    onUpdateSpeaker: (oldIp: String, newIp: String, customName: String?, onDone: (Boolean) -> Unit) -> Unit,
+    onRemoveSpeaker: (String) -> Unit,
     onCreateGroup: (coordinatorId: String, memberIds: List<String>) -> Unit,
     onRemoveGroupMember: (coordinatorId: String, deviceId: String) -> Unit,
     onSetGroupVolume: (coordinatorId: String, volume: Int) -> Unit,
     onSetGroupMute: (coordinatorId: String, mute: Boolean) -> Unit,
     onUpdateSound: (bass: Int?, treble: Int?, loudness: Boolean?, balance: Int?) -> Unit,
-    onSaveConnection: (url: String, token: String) -> Unit,
-    onTestConnection: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onBeginAmazonAuth: () -> Unit,
@@ -88,12 +84,9 @@ fun DevicesSettingsScreen(
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showManualDialog by remember { mutableStateOf(false) }
+    var showAddSpeakerDialog by remember { mutableStateOf(false) }
+    var editingSpeaker by remember { mutableStateOf<DeviceInfo?>(null) }
     var showGroupDialog by remember { mutableStateOf(false) }
-
-    var backendUrlInput by remember(state.preferences.backendUrl) { mutableStateOf(state.preferences.backendUrl) }
-    var apiTokenInput by remember(state.preferences.apiToken) { mutableStateOf(state.preferences.apiToken) }
-    var tokenVisible by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -102,38 +95,71 @@ fun DevicesSettingsScreen(
     ) {
         item {
             Text(
-                text = "Lautsprecher & Einstellungen",
+                text = "Räume & Einstellungen",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
         }
 
-        // Discovery & manual IP
+        // Prominent Sonos speaker configuration card
         item {
-            Row(
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             ) {
-                Button(
-                    onClick = onDiscover,
-                    enabled = !state.isDiscovering,
-                    modifier = Modifier.weight(1f),
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (state.isDiscovering) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Sonos-Boxen konfigurieren",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = { showAddSpeakerDialog = true },
+                            enabled = !state.isSavingSpeaker,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Box per IP hinzufügen")
+                        }
+                        OutlinedButton(
+                            onClick = onDiscover,
+                            enabled = !state.isDiscovering,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (state.isDiscovering) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (state.isDiscovering) "Sucht …" else "Im WLAN suchen")
+                        }
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text("Suche (SSDP)")
-                }
-                OutlinedButton(
-                    onClick = { showManualDialog = true },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("IP manuell")
+                    Row(verticalAlignment = Alignment.Top) {
+                        Icon(
+                            Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(top = 2.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Direkte Steuerung ohne Server: Es genügt, eine einzelne Sonos-Box per IPv4-Adresse einzutragen – alle weiteren Boxen und Gruppen im selben Haushalt werden automatisch erkannt.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -142,19 +168,26 @@ fun DevicesSettingsScreen(
         item {
             SectionHeader(title = "Lautsprecher (${state.devices.size})")
         }
-        items(state.devices, key = { it.id }) { device ->
-            SpeakerCard(
-                device = device,
-                isSelected = device.id == state.selectedDeviceId,
-                onSelect = { onSelectDevice(device.id) },
-                onVolumeChange = { vol -> onSetVolume(vol, device.id) },
-                onToggleMute = { onToggleMute(device.id) },
-                onRemoveManual = if (device.id.startsWith("manual_", ignoreCase = true)) {
-                    { onRemoveManualDevice(device.id) }
-                } else {
-                    null
-                },
-            )
+        if (state.devices.isEmpty()) {
+            item {
+                Text(
+                    text = "Noch keine Sonos-Lautsprecher eingetragen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(state.devices, key = { it.id }) { device ->
+                SpeakerCard(
+                    device = device,
+                    isSelected = device.id == state.selectedDeviceId,
+                    onSelect = { onSelectDevice(device.id) },
+                    onVolumeChange = { vol -> onSetVolume(vol, device.id) },
+                    onToggleMute = { onToggleMute(device.id) },
+                    onEdit = { editingSpeaker = device },
+                    onRemove = { onRemoveSpeaker(device.ipAddress.ifBlank { device.id }) },
+                )
+            }
         }
 
         // Groups
@@ -218,112 +251,13 @@ fun DevicesSettingsScreen(
                 onOpenPendingUrl = onOpenUrl,
             )
         }
-
-        // Backend connection settings
         item {
-            SectionHeader(title = "Backend-Verbindung")
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedTextField(
-                        value = backendUrlInput,
-                        onValueChange = { backendUrlInput = it },
-                        label = { Text("Server-Adresse") },
-                        placeholder = { Text(SecureCredentialStore.DEFAULT_TAILSCALE_URL) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = backendUrlInput == SecureCredentialStore.DEFAULT_TAILSCALE_URL,
-                            onClick = { backendUrlInput = SecureCredentialStore.DEFAULT_TAILSCALE_URL },
-                            label = { Text("Tailscale HTTPS") },
-                        )
-                        FilterChip(
-                            selected = backendUrlInput == SecureCredentialStore.DEFAULT_LAN_URL,
-                            onClick = { backendUrlInput = SecureCredentialStore.DEFAULT_LAN_URL },
-                            label = { Text("Heimnetz LAN") },
-                        )
-                    }
-                    OutlinedTextField(
-                        value = apiTokenInput,
-                        onValueChange = { apiTokenInput = it },
-                        label = { Text("API-Token") },
-                        singleLine = true,
-                        visualTransformation = if (tokenVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { tokenVisible = !tokenVisible }) {
-                                Icon(
-                                    imageVector = if (tokenVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "Token ein-/ausblenden",
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = { onSaveConnection(backendUrlInput, apiTokenInput) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("Speichern")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onSaveConnection(backendUrlInput, apiTokenInput)
-                                onTestConnection()
-                            },
-                            enabled = !state.healthCheckInProgress,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(if (state.healthCheckInProgress) "Prüft …" else "Testen")
-                        }
-                    }
-                    state.health?.let { health ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Verbunden • Version ${health.version.ifBlank { "-" }} • ${health.devicesKnown} Geräte",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    state.healthCheckError?.let { errorMsg ->
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Text(
-                        text = "Hinweis: Das API-Token wird verschlüsselt im Android Keystore gespeichert. Für den Fernzugriff wird HTTPS (z. B. über Tailscale) empfohlen; HTTP sollte nur im eigenen Heimnetz genutzt werden.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            Text(
+                text = "Amazon-Music-Zugangsdaten werden direkt auf diesem Gerät verschlüsselt im Android Keystore gespeichert.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
 
         // Theme & Dynamic Color
@@ -377,12 +311,32 @@ fun DevicesSettingsScreen(
         }
     }
 
-    if (showManualDialog) {
-        ManualDeviceDialog(
-            onDismiss = { showManualDialog = false },
-            onConfirm = { ip, room ->
-                showManualDialog = false
-                onAddManualDevice(ip, room)
+    if (showAddSpeakerDialog) {
+        SpeakerConfigDialog(
+            heading = "Sonos-Box per IP hinzufügen",
+            initialIp = "",
+            initialName = "",
+            busy = state.isSavingSpeaker,
+            onDismiss = { showAddSpeakerDialog = false },
+            onSave = { ip, name ->
+                onAddSpeaker(ip, name) { success ->
+                    if (success) showAddSpeakerDialog = false
+                }
+            },
+        )
+    }
+
+    editingSpeaker?.let { speaker ->
+        SpeakerConfigDialog(
+            heading = "Sonos-Box bearbeiten",
+            initialIp = speaker.ipAddress,
+            initialName = speaker.customName.orEmpty(),
+            busy = state.isSavingSpeaker,
+            onDismiss = { editingSpeaker = null },
+            onSave = { ip, name ->
+                onUpdateSpeaker(speaker.ipAddress, ip, name) { success ->
+                    if (success) editingSpeaker = null
+                }
             },
         )
     }
@@ -407,7 +361,8 @@ private fun SpeakerCard(
     onSelect: () -> Unit,
     onVolumeChange: (Int) -> Unit,
     onToggleMute: () -> Unit,
-    onRemoveManual: (() -> Unit)?,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -452,10 +407,11 @@ private fun SpeakerCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                onRemoveManual?.let { remove ->
-                    IconButton(onClick = remove, modifier = Modifier.size(44.dp)) {
-                        Icon(Icons.Rounded.Delete, contentDescription = "Entfernen")
-                    }
+                IconButton(onClick = onEdit, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Bearbeiten")
+                }
+                IconButton(onClick = onRemove, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Entfernen")
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -525,45 +481,67 @@ private fun GroupCard(
 }
 
 @Composable
-private fun ManualDeviceDialog(
+private fun SpeakerConfigDialog(
+    heading: String,
+    initialIp: String,
+    initialName: String,
+    busy: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (ip: String, room: String?) -> Unit,
+    onSave: (ip: String, customName: String?) -> Unit,
 ) {
-    var ip by remember { mutableStateOf("") }
-    var room by remember { mutableStateOf("") }
+    var ip by remember { mutableStateOf(initialIp) }
+    var name by remember { mutableStateOf(initialName) }
+    val normalized = UrlUtils.normalizeIpAddress(ip)
+    val ipValid = normalized.isEmpty() || UrlUtils.isValidIpv4(normalized)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Lautsprecher per IP hinzufügen") },
+        title = { Text(heading) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = ip,
                     onValueChange = { ip = it },
-                    label = { Text("IP-Adresse") },
+                    label = { Text("IPv4-Adresse") },
                     placeholder = { Text("192.168.1.50") },
+                    isError = !ipValid,
+                    supportingText = if (!ipValid) {
+                        { Text("Bitte gültige IPv4-Adresse eingeben") }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = room,
-                    onValueChange = { room = it },
-                    label = { Text("Raumname (optional)") },
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Raumname / Anzeigename (optional)") },
+                    placeholder = { Text("Wohnzimmer") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Beim Speichern wird die Verbindung zur Box direkt getestet.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(ip, room) },
-                enabled = ip.isNotBlank(),
+                onClick = { onSave(normalized, name.trim().ifBlank { null }) },
+                enabled = UrlUtils.isValidIpv4(normalized) && !busy,
             ) {
-                Text("Hinzufügen")
+                if (busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (busy) "Prüft …" else "Speichern & testen")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !busy) {
                 Text("Abbrechen")
             }
         },

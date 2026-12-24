@@ -1,49 +1,47 @@
 package de.sonosmusiccontroller.app
 
 import de.sonosmusiccontroller.app.data.api.ApiErrorMapper
+import de.sonosmusiccontroller.app.data.api.SonosApiException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 class ApiErrorMappingTest {
 
     @Test
-    fun parsesAmazonAuthRequiredEnvelope() {
-        val body = """{"error":{"code":"AMAZON_AUTH_REQUIRED","message":"Bitte melde dich bei Amazon Music an."}}"""
-        val err = ApiErrorMapper.parseErrorBody(401, body)
-        assertTrue(err.isAmazonAuthRequired)
-        assertFalse(err.isUnauthorized)
-        assertEquals("AMAZON_AUTH_REQUIRED", err.code)
-        assertEquals("Bitte melde dich bei Amazon Music an.", err.message)
-    }
+    fun preservesSonosApiExceptionFlags() {
+        val authErr = SonosApiException("AMAZON_AUTH_REQUIRED", "Bitte anmelden.", 401)
+        assertTrue(authErr.isAmazonAuthRequired)
+        assertFalse(authErr.isDeviceUnreachable)
 
-    @Test
-    fun parsesUnauthorizedEnvelope() {
-        val body = """{"error":{"code":"UNAUTHORIZED","message":"Invalid token"}}"""
-        val err = ApiErrorMapper.parseErrorBody(401, body)
-        assertTrue(err.isUnauthorized)
-        assertFalse(err.isAmazonAuthRequired)
-        assertTrue(err.message.contains("API-Token"))
-    }
-
-    @Test
-    fun parsesFallbackStatusWhenBodyMissing() {
-        val err = ApiErrorMapper.parseErrorBody(503, null)
-        assertEquals("DEVICE_UNREACHABLE", err.code)
-        assertTrue(err.message.contains("nicht erreichbar"))
+        val unreachErr = SonosApiException("DEVICE_UNREACHABLE", "Offline", 503)
+        assertTrue(unreachErr.isDeviceUnreachable)
+        assertFalse(unreachErr.isAmazonAuthRequired)
     }
 
     @Test
     fun mapsNetworkExceptionsToGermanMessages() {
         val hostErr = ApiErrorMapper.map(UnknownHostException("host"))
         assertEquals("NETWORK_HOST", hostErr.code)
-        assertTrue(hostErr.message.contains("Backend-Server"))
+        assertTrue(hostErr.message.contains("WLAN"))
 
         val timeoutErr = ApiErrorMapper.map(SocketTimeoutException("timeout"))
-        assertEquals("NETWORK_TIMEOUT", timeoutErr.code)
+        assertEquals("DEVICE_UNREACHABLE", timeoutErr.code)
         assertTrue(timeoutErr.message.contains("Zeitüberschreitung"))
+
+        val connErr = ApiErrorMapper.map(ConnectException("refused"))
+        assertEquals("DEVICE_UNREACHABLE", connErr.code)
+        assertTrue(connErr.message.contains("Sonos-Lautsprecher"))
+    }
+
+    @Test
+    fun localizesErrorCodesInGerman() {
+        assertTrue(ApiErrorMapper.localizeError("INVALID_IP", 422, null).contains("IPv4"))
+        assertTrue(ApiErrorMapper.localizeError("AMAZON_AUTH_REQUIRED", 401, null).contains("Amazon Music"))
+        assertTrue(ApiErrorMapper.localizeError("UPNP_ERROR", 502, null).contains("abgelehnt"))
     }
 }

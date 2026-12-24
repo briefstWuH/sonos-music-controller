@@ -5,18 +5,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.sonosmusiccontroller.app.SonosApp
 import de.sonosmusiccontroller.app.data.api.SonosApiException
-import de.sonosmusiccontroller.app.data.api.SonosSocketEvent
-import de.sonosmusiccontroller.app.data.model.CreateFavoriteRequest
-import de.sonosmusiccontroller.app.data.model.CreateRadioRequest
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
-import de.sonosmusiccontroller.app.data.model.LocalTrack
 import de.sonosmusiccontroller.app.data.model.MusicItem
-import de.sonosmusiccontroller.app.data.model.PlayMusicRequest
 import de.sonosmusiccontroller.app.data.model.RadioStation
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
-import de.sonosmusiccontroller.app.data.model.UpdateFavoriteRequest
-import de.sonosmusiccontroller.app.data.model.UpdateRadioRequest
-import de.sonosmusiccontroller.app.data.model.UpdateSoundRequest
 import de.sonosmusiccontroller.app.data.security.ThemeMode
 import de.sonosmusiccontroller.app.system.FavoriteShortcutManager
 import kotlinx.coroutines.Job
@@ -36,6 +28,10 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         MainUiState(
             preferences = repository.preferences.value,
             selectedDeviceId = repository.preferences.value.selectedDeviceId,
+            amazonAuth = repository.getAmazonAuthStatus(),
+            customFavorites = repository.getCustomFavorites(),
+            radioStations = repository.getRadioStations(),
+            recentPlays = repository.getRecent(),
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -46,14 +42,9 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         observePreferences()
-        observeSocket()
+        observeRepositoryState()
         startPositionTicker()
-        if (repository.preferences.value.apiToken.isNotBlank()) {
-            refreshAll(initial = true)
-        } else {
-            _uiState.update { it.copy(isInitializing = false) }
-            testConnection(silent = true)
-        }
+        refreshAll(initial = true)
     }
 
     private fun observePreferences() {
@@ -69,52 +60,30 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun observeSocket() {
+    private fun observeRepositoryState() {
         viewModelScope.launch {
-            repository.socketConnected.collect { connected ->
-                _uiState.update { it.copy(socketConnected = connected) }
+            repository.pollingActive.collect { active ->
+                _uiState.update { it.copy(pollingActive = active) }
             }
         }
         viewModelScope.launch {
-            repository.socketEvents.collect { event ->
-                when (event) {
-                    is SonosSocketEvent.StatusUpdate -> {
-                        val activeId = _uiState.value.selectedDeviceId
-                        if (activeId.isBlank() || event.deviceId == activeId) {
-                            repository.publishStatus(event.status)
-                            _uiState.update {
-                                it.copy(
-                                    activeStatus = event.status,
-                                    soundSettings = event.status.sound ?: it.soundSettings,
-                                )
-                            }
-                        }
-                    }
-                    is SonosSocketEvent.DevicesUpdate -> {
-                        repository.publishDevices(event.payload.devices)
-                        _uiState.update { state ->
-                            val resolved = resolveSelectedDeviceId(state.selectedDeviceId, event.payload.devices.map { d -> d.id })
-                            if (resolved != state.selectedDeviceId && resolved.isNotBlank()) {
-                                repository.selectDevice(resolved)
-                            }
-                            state.copy(
-                                devices = event.payload.devices,
-                                groups = event.payload.groups,
-                                selectedDeviceId = resolved,
-                            )
-                        }
-                    }
-                    is SonosSocketEvent.QueueUpdate -> {
-                        if (event.deviceId == _uiState.value.selectedDeviceId) {
-                            _uiState.update {
-                                it.copy(queueItems = event.queue.items, queueTotal = event.queue.total)
-                            }
-                        }
-                    }
-                    is SonosSocketEvent.ConnectionChanged -> {
-                        _uiState.update { it.copy(socketConnected = event.connected) }
-                    }
+            repository.activeStatus.collect { status ->
+                if (status != null) {
+                    _uiState.update { it.copy(activeStatus = status) }
                 }
+            }
+        }
+        viewModelScope.launch {
+            repository.devices.collect { devs ->
+                _uiState.update { state ->
+                    val resolved = resolveSelectedDeviceId(state.selectedDeviceId, devs.map { d -> d.id })
+                    state.copy(devices = devs, selectedDeviceId = resolved)
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.groups.collect { grps ->
+                _uiState.update { it.copy(groups = grps) }
             }
         }
     }
@@ -145,12 +114,8 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onForegroundChanged(foreground: Boolean) {
         repository.setForeground(foreground)
-        if (foreground && repository.preferences.value.apiToken.isNotBlank()) {
-            repository.startEvents()
-            val deviceId = _uiState.value.selectedDeviceId
-            if (deviceId.isNotBlank()) {
-                refreshStatus(deviceId)
-            }
+        if (foreground && repository.hasAnyConfiguredSpeaker()) {
+            repository.startPolling()
         }
     }
 
@@ -159,21 +124,13 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 if (initial) it.copy(isInitializing = true) else it.copy(isRefreshing = true)
             }
-            repository.startEvents()
-
-            val healthResult = repository.getHealth()
-            healthResult.onSuccess { health ->
-                _uiState.update { it.copy(health = health, healthCheckError = null) }
-            }
-
-            if (repository.preferences.value.apiToken.isBlank()) {
-                _uiState.update {
-                    it.copy(
-                        isInitializing = false,
-                        isRefreshing = false,
-                    )
-                }
-                return@launch
+            _uiState.update {
+                it.copy(
+                    amazonAuth = repository.getAmazonAuthStatus(),
+                    customFavorites = repository.getCustomFavorites(),
+                    radioStations = repository.getRadioStations(),
+                    recentPlays = repository.getRecent(),
+                )
             }
 
             val devicesResult = repository.getDevices()
@@ -192,19 +149,17 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                         selectedDeviceId = resolvedId,
                     )
                 }
-                if (resolvedId.isNotBlank()) {
-                    refreshStatus(resolvedId)
-                    refreshQueue(resolvedId)
-                    refreshSound(resolvedId)
+                if (response.devices.any { it.online }) {
+                    repository.startPolling()
+                    if (resolvedId.isNotBlank()) {
+                        refreshStatus(resolvedId)
+                        refreshQueue(resolvedId)
+                        refreshSound(resolvedId)
+                    }
+                    refreshFavorites()
+                    refreshSearchCategories()
                 }
-            }.onFailure { handleError(it) }
-
-            refreshFavorites()
-            refreshRecent()
-            refreshRadio()
-            refreshAmazonAuth()
-            refreshMusicServices()
-            refreshLocalMedia()
+            }.onFailure { if (!initial) handleError(it) }
 
             _uiState.update { it.copy(isInitializing = false, isRefreshing = false) }
         }
@@ -223,14 +178,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         if (deviceId.isBlank()) return
         viewModelScope.launch {
             repository.getDeviceStatus(deviceId)
-                .onSuccess { status ->
-                    _uiState.update {
-                        it.copy(
-                            activeStatus = status,
-                            soundSettings = status.sound ?: it.soundSettings,
-                        )
-                    }
-                }
+                .onSuccess { status -> _uiState.update { it.copy(activeStatus = status) } }
                 .onFailure { handleError(it, silent = true) }
         }
     }
@@ -240,7 +188,145 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.getSoundSettings(deviceId)
                 .onSuccess { sound -> _uiState.update { it.copy(soundSettings = sound) } }
-                .onFailure { /* optional endpoint may return unsupported */ }
+                .onFailure { /* optional capabilities */ }
+        }
+    }
+
+    // Speaker Configuration & Discovery
+    fun addSpeaker(ipAddress: String, customName: String?, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingSpeaker = true) }
+            val result = repository.addSpeaker(ipAddress, customName)
+            result.onSuccess { response ->
+                val resolved = resolveSelectedDeviceId(
+                    _uiState.value.selectedDeviceId,
+                    response.devices.map { it.id },
+                )
+                if (resolved.isNotBlank()) repository.selectDevice(resolved)
+                _uiState.update {
+                    it.copy(
+                        devices = response.devices,
+                        groups = response.groups,
+                        selectedDeviceId = resolved,
+                    )
+                }
+                repository.startPolling()
+                showMessage("Sonos-Box gespeichert (${response.devices.size} im Haushalt gefunden).")
+                if (resolved.isNotBlank()) {
+                    refreshStatus(resolved)
+                    refreshQueue(resolved)
+                    refreshSound(resolved)
+                    refreshFavorites()
+                    refreshSearchCategories()
+                }
+                onDone(true)
+            }.onFailure {
+                handleError(it)
+                onDone(false)
+            }
+            _uiState.update { it.copy(isSavingSpeaker = false) }
+        }
+    }
+
+    fun updateSpeaker(oldIp: String, newIp: String, customName: String?, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingSpeaker = true) }
+            repository.updateSpeaker(oldIp, newIp, customName)
+                .onSuccess { response ->
+                    _uiState.update {
+                        it.copy(
+                            devices = response.devices,
+                            groups = response.groups,
+                            selectedDeviceId = resolveSelectedDeviceId(
+                                it.selectedDeviceId,
+                                response.devices.map { d -> d.id },
+                            ),
+                        )
+                    }
+                    showMessage("Lautsprecher aktualisiert.")
+                    onDone(true)
+                }
+                .onFailure {
+                    handleError(it)
+                    onDone(false)
+                }
+            _uiState.update { it.copy(isSavingSpeaker = false) }
+        }
+    }
+
+    fun removeSpeaker(ipOrUid: String) {
+        viewModelScope.launch {
+            repository.removeSpeaker(ipOrUid)
+                .onSuccess { response ->
+                    val resolved = resolveSelectedDeviceId(
+                        _uiState.value.selectedDeviceId,
+                        response.devices.map { it.id },
+                    )
+                    _uiState.update {
+                        it.copy(
+                            devices = response.devices,
+                            groups = response.groups,
+                            selectedDeviceId = resolved,
+                            activeStatus = if (response.devices.isEmpty()) null else it.activeStatus,
+                        )
+                    }
+                    if (response.devices.isEmpty()) repository.stopPolling()
+                    showMessage("Lautsprecher entfernt.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun discoverDevices() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDiscovering = true) }
+            repository.discoverDevices()
+                .onSuccess { response ->
+                    val resolved = resolveSelectedDeviceId(
+                        _uiState.value.selectedDeviceId,
+                        response.devices.map { it.id },
+                    )
+                    if (resolved.isNotBlank()) repository.selectDevice(resolved)
+                    _uiState.update {
+                        it.copy(
+                            devices = response.devices,
+                            groups = response.groups,
+                            selectedDeviceId = resolved,
+                        )
+                    }
+                    if (response.devices.any { it.online }) {
+                        repository.startPolling()
+                        if (resolved.isNotBlank()) {
+                            refreshStatus(resolved)
+                            refreshQueue(resolved)
+                            refreshSound(resolved)
+                            refreshFavorites()
+                            refreshSearchCategories()
+                        }
+                    }
+                    showMessage("${response.devices.size} Lautsprecher gefunden.")
+                }
+                .onFailure { handleError(it) }
+            _uiState.update { it.copy(isDiscovering = false) }
+        }
+    }
+
+    fun refreshDevices() {
+        viewModelScope.launch {
+            repository.getDevices()
+                .onSuccess { response ->
+                    _uiState.update {
+                        it.copy(
+                            devices = response.devices,
+                            groups = response.groups,
+                            selectedDeviceId = resolveSelectedDeviceId(
+                                it.selectedDeviceId,
+                                response.devices.map { d -> d.id },
+                            ),
+                        )
+                    }
+                }
+                .onFailure { handleError(it) }
         }
     }
 
@@ -301,7 +387,6 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun setVolume(volume: Int, deviceId: String = _uiState.value.selectedDeviceId) {
         if (deviceId.isBlank()) return
         val clamped = volume.coerceIn(0, 100)
-        // Optimistic update for responsive slider
         _uiState.update { state ->
             val updatedStatus = if (state.selectedDeviceId == deviceId) {
                 state.activeStatus?.copy(volume = clamped)
@@ -346,7 +431,8 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleMute(deviceId: String = _uiState.value.selectedDeviceId) {
         if (deviceId.isBlank()) return
         val currentMute = if (deviceId == _uiState.value.selectedDeviceId) {
-            _uiState.value.activeStatus?.mute ?: _uiState.value.devices.firstOrNull { it.id == deviceId }?.mute ?: false
+            _uiState.value.activeStatus?.mute
+                ?: _uiState.value.devices.firstOrNull { it.id == deviceId }?.mute ?: false
         } else {
             _uiState.value.devices.firstOrNull { it.id == deviceId }?.mute ?: false
         }
@@ -430,7 +516,12 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateSoundSettings(
                 deviceId,
-                UpdateSoundRequest(bass = bass, treble = treble, loudness = loudness, balance = balance),
+                de.sonosmusiccontroller.app.data.model.UpdateSoundRequest(
+                    bass = bass,
+                    treble = treble,
+                    loudness = loudness,
+                    balance = balance,
+                ),
             )
                 .onSuccess { updated ->
                     _uiState.update {
@@ -448,72 +539,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Devices & Groups
-    fun discoverDevices() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isDiscovering = true) }
-            repository.discoverDevices()
-                .onSuccess { response ->
-                    val resolved = resolveSelectedDeviceId(
-                        _uiState.value.selectedDeviceId,
-                        response.devices.map { it.id },
-                    )
-                    if (resolved.isNotBlank()) repository.selectDevice(resolved)
-                    _uiState.update {
-                        it.copy(
-                            devices = response.devices,
-                            groups = response.groups,
-                            selectedDeviceId = resolved,
-                        )
-                    }
-                    showMessage("${response.devices.size} Lautsprecher gefunden.")
-                }
-                .onFailure { handleError(it) }
-            _uiState.update { it.copy(isDiscovering = false) }
-        }
-    }
-
-    fun addManualDevice(ip: String, roomName: String?) {
-        viewModelScope.launch {
-            repository.addManualDevice(ip, roomName)
-                .onSuccess { device ->
-                    showMessage("Lautsprecher „${device.name.ifBlank { device.ipAddress }}“ hinzugefügt.")
-                    refreshDevices()
-                }
-                .onFailure { handleError(it) }
-        }
-    }
-
-    fun removeManualDevice(deviceId: String) {
-        viewModelScope.launch {
-            repository.removeManualDevice(deviceId)
-                .onSuccess {
-                    showMessage("Manueller Lautsprecher entfernt.")
-                    refreshDevices()
-                }
-                .onFailure { handleError(it) }
-        }
-    }
-
-    fun refreshDevices() {
-        viewModelScope.launch {
-            repository.getDevices()
-                .onSuccess { response ->
-                    _uiState.update {
-                        it.copy(
-                            devices = response.devices,
-                            groups = response.groups,
-                            selectedDeviceId = resolveSelectedDeviceId(
-                                it.selectedDeviceId,
-                                response.devices.map { d -> d.id },
-                            ),
-                        )
-                    }
-                }
-                .onFailure { handleError(it) }
-        }
-    }
-
+    // Groups
     fun createGroup(coordinatorId: String, memberIds: List<String>) {
         viewModelScope.launch {
             repository.createGroup(coordinatorId, memberIds)
@@ -596,7 +622,6 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun reorderQueue(fromIndex: Int, toIndex: Int) {
         val deviceId = requireDeviceId() ?: return
         if (fromIndex == toIndex) return
-        // Optimistic swap for smooth drag UX
         _uiState.update { state ->
             val mutable = state.queueItems.toMutableList()
             if (fromIndex in mutable.indices && toIndex in mutable.indices) {
@@ -640,20 +665,16 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.saveQueue(deviceId, title)
                 .onSuccess { response ->
-                    showMessage("Als Playlist „${response.title}“ gespeichert.")
-                    refreshFavorites()
+                    val where = if (response.savedAs == "sonos_playlist") "auf Sonos" else "lokal"
+                    showMessage("Playlist „${response.title}“ ($where) gespeichert.")
                 }
                 .onFailure { handleError(it) }
         }
     }
 
-    // Amazon Auth
+    // Amazon Music SMAPI
     fun refreshAmazonAuth() {
-        viewModelScope.launch {
-            repository.getAmazonAuthStatus()
-                .onSuccess { status -> _uiState.update { it.copy(amazonAuth = status) } }
-                .onFailure { /* silent if unconfigured */ }
-        }
+        _uiState.update { it.copy(amazonAuth = repository.getAmazonAuthStatus()) }
     }
 
     fun beginAmazonAuth() {
@@ -673,7 +694,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                             amazonAuthPromptVisible = false,
                         )
                     }
-                    showMessage(response.message.ifBlank { "Amazon-Anmeldung im Browser geöffnet." })
+                    showMessage(response.message)
                 }
                 .onFailure { handleError(it) }
             _uiState.update { it.copy(amazonAuthBusy = false) }
@@ -688,7 +709,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(amazonAuth = status, amazonAuthPromptVisible = false) }
                     if (status.authenticated) {
                         showMessage("Amazon Music erfolgreich verknüpft!")
-                        refreshMusicServices()
+                        refreshSearchCategories()
                         loadAmazonLibraryRoot()
                     } else {
                         showMessage(status.message ?: "Verknüpfung noch nicht abgeschlossen.")
@@ -700,22 +721,14 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logoutAmazonAuth() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(amazonAuthBusy = true) }
-            repository.logoutAmazonAuth()
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(
-                            amazonAuth = it.amazonAuth.copy(authenticated = false, pending = false, regUrl = null, linkCode = null),
-                            amazonLibraryItems = emptyList(),
-                        )
-                    }
-                    showMessage("Amazon Music wurde getrennt.")
-                    refreshMusicServices()
-                }
-                .onFailure { handleError(it) }
-            _uiState.update { it.copy(amazonAuthBusy = false) }
+        repository.logoutAmazonAuth()
+        _uiState.update {
+            it.copy(
+                amazonAuth = repository.getAmazonAuthStatus(),
+                amazonLibraryItems = emptyList(),
+            )
         }
+        showMessage("Amazon Music wurde getrennt.")
     }
 
     fun dismissAmazonPrompt() {
@@ -726,24 +739,12 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pendingOpenUrl = null) }
     }
 
-    // Music Services, Search & Browse
-    fun refreshMusicServices() {
+    fun refreshSearchCategories() {
         viewModelScope.launch {
-            repository.getMusicServices()
-                .onSuccess { response ->
-                    val amazon = response.services.firstOrNull { it.serviceId.equals("amazon", ignoreCase = true) }
-                        ?: response.services.firstOrNull()
-                    val categories = amazon?.searchCategories
-                        ?.takeIf { it.isNotEmpty() }
-                        ?.let { list -> if ("all" in list) list else listOf("all") + list }
-                        ?: MainUiState.DEFAULT_SEARCH_CATEGORIES
-                    _uiState.update {
-                        it.copy(
-                            musicServices = response.services,
-                            searchCategories = categories,
-                        )
-                    }
-                }
+            val categories = runCatching { repository.getSearchCategories() }.getOrNull()
+            if (!categories.isNullOrEmpty()) {
+                _uiState.update { it.copy(searchCategories = categories) }
+            }
         }
     }
 
@@ -793,7 +794,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun loadAmazonLibraryRoot() {
         viewModelScope.launch {
             _uiState.update { it.copy(amazonLibraryLoading = true, amazonLibraryError = null) }
-            repository.browseMusic(itemId = "root", service = "amazon")
+            repository.browseMusic(itemId = "root")
                 .onSuccess { response ->
                     _uiState.update {
                         it.copy(
@@ -824,7 +825,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         )
         _uiState.update { it.copy(browseStack = it.browseStack + newLevel) }
         viewModelScope.launch {
-            repository.browseMusic(itemId = item.id, service = item.service)
+            repository.browseMusic(itemId = item.id)
                 .onSuccess { response ->
                     _uiState.update { state ->
                         val updated = state.browseStack.map { level ->
@@ -873,30 +874,17 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun playMusicItem(item: MusicItem, action: String = "play_now", shuffle: Boolean = false) {
         val deviceId = requireDeviceId() ?: return
         viewModelScope.launch {
-            repository.playMusic(
-                PlayMusicRequest(
-                    deviceId = deviceId,
-                    service = item.service,
-                    itemId = item.id,
-                    itemType = item.itemType,
-                    title = item.title,
-                    artist = item.artist,
-                    album = item.album,
-                    albumArtUrl = item.albumArtUrl,
-                    action = action,
-                    shuffle = shuffle,
-                )
-            )
+            repository.playMusic(deviceId, item, action, shuffle)
                 .onSuccess { result ->
                     result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
                     val label = when (action) {
                         "play_next" -> "Als Nächstes eingereiht: ${item.title}"
                         "add_to_queue" -> "Zur Warteschlange hinzugefügt: ${item.title}"
-                        else -> result.message.ifBlank { "Spielt jetzt: ${item.title}" }
+                        else -> result.message
                     }
                     showMessage(label)
                     refreshQueue(deviceId)
-                    refreshRecent()
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
                 }
                 .onFailure { handleError(it) }
         }
@@ -906,69 +894,57 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshFavorites() {
         viewModelScope.launch {
             _uiState.update { it.copy(favoritesLoading = true) }
-            repository.getFavorites()
-                .onSuccess { response ->
-                    _uiState.update {
-                        it.copy(
-                            sonosFavorites = response.sonosFavorites,
-                            customFavorites = response.customFavorites,
-                        )
-                    }
-                    FavoriteShortcutManager.updateShortcuts(
-                        app,
-                        response.customFavorites + response.sonosFavorites,
-                    )
-                }
-                .onFailure { handleError(it, silent = true) }
-            _uiState.update { it.copy(favoritesLoading = false) }
-        }
-    }
-
-    fun refreshRecent() {
-        viewModelScope.launch {
-            repository.getRecent()
-                .onSuccess { response -> _uiState.update { it.copy(recentPlays = response.items) } }
+            val custom = repository.getCustomFavorites()
+            val sonos = repository.getSonosFavorites().getOrElse {
+                handleError(it, silent = true)
+                _uiState.value.sonosFavorites
+            }
+            _uiState.update {
+                it.copy(
+                    sonosFavorites = sonos,
+                    customFavorites = custom,
+                    recentPlays = repository.getRecent(),
+                    favoritesLoading = false,
+                )
+            }
+            FavoriteShortcutManager.updateShortcuts(app, custom + sonos)
         }
     }
 
     fun playFavorite(favorite: FavoriteItem) {
-        playFavoriteById(favorite.id, favorite.source, favorite.title)
-    }
-
-    fun playFavoriteById(favoriteId: String, source: String, label: String = "Favorit") {
         val deviceId = requireDeviceId() ?: return
         viewModelScope.launch {
-            repository.playFavorite(deviceId, favoriteId, source)
+            repository.playFavorite(deviceId, favorite)
                 .onSuccess { result ->
                     result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
-                    showMessage(result.message.ifBlank { "Starte: $label" })
+                    showMessage(result.message)
                     refreshQueue(deviceId)
-                    refreshRecent()
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
                 }
                 .onFailure { handleError(it) }
         }
+    }
+
+    fun playFavoriteById(favoriteId: String, source: String) {
+        val fav = _uiState.value.allFavorites.firstOrNull {
+            it.id == favoriteId && (source.isBlank() || it.source == source)
+        } ?: return
+        playFavorite(fav)
     }
 
     fun addMusicItemToFavorites(item: MusicItem, isQuickTile: Boolean = false) {
-        viewModelScope.launch {
-            repository.createFavorite(
-                CreateFavoriteRequest(
-                    title = item.title,
-                    subtitle = item.subtitle ?: item.artist,
-                    kind = "music_item",
-                    albumArtUrl = item.albumArtUrl,
-                    isQuickTile = isQuickTile,
-                    itemId = item.id,
-                    itemType = item.itemType,
-                    service = item.service,
-                )
-            )
-                .onSuccess {
-                    showMessage("„${item.title}“ zu Favoriten hinzugefügt.")
-                    refreshFavorites()
-                }
-                .onFailure { handleError(it) }
-        }
+        repository.createCustomFavorite(
+            title = item.title,
+            subtitle = item.subtitle ?: item.artist,
+            kind = "music_item",
+            albumArtUrl = item.albumArtUrl,
+            isQuickTile = isQuickTile,
+            itemId = item.id,
+            itemType = item.itemType,
+            service = item.service,
+        )
+        showMessage("„${item.title}“ zu Favoriten hinzugefügt.")
+        refreshFavorites()
     }
 
     fun createCustomFavorite(
@@ -977,40 +953,21 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         uri: String?,
         isQuickTile: Boolean,
     ) {
-        viewModelScope.launch {
-            repository.createFavorite(
-                CreateFavoriteRequest(
-                    title = title.trim(),
-                    subtitle = subtitle?.trim()?.ifBlank { null },
-                    kind = if (!uri.isNullOrBlank()) "radio" else "music_item",
-                    uri = uri?.trim()?.ifBlank { null },
-                    isQuickTile = isQuickTile,
-                )
-            )
-                .onSuccess {
-                    showMessage("Favorit gespeichert.")
-                    refreshFavorites()
-                }
-                .onFailure { handleError(it) }
-        }
+        repository.createCustomFavorite(
+            title = title,
+            subtitle = subtitle,
+            kind = if (!uri.isNullOrBlank()) "radio" else "music_item",
+            uri = uri,
+            isQuickTile = isQuickTile,
+        )
+        showMessage("Favorit gespeichert.")
+        refreshFavorites()
     }
 
     fun updateFavorite(favoriteId: String, title: String, subtitle: String?, isQuickTile: Boolean) {
-        viewModelScope.launch {
-            repository.updateFavorite(
-                favoriteId,
-                UpdateFavoriteRequest(
-                    title = title.trim(),
-                    subtitle = subtitle?.trim()?.ifBlank { null },
-                    isQuickTile = isQuickTile,
-                ),
-            )
-                .onSuccess {
-                    showMessage("Favorit aktualisiert.")
-                    refreshFavorites()
-                }
-                .onFailure { handleError(it) }
-        }
+        repository.updateCustomFavorite(favoriteId, title.trim(), subtitle?.trim()?.ifBlank { null }, isQuickTile)
+        showMessage("Favorit aktualisiert.")
+        refreshFavorites()
     }
 
     fun toggleFavoriteQuickTile(favorite: FavoriteItem) {
@@ -1018,25 +975,14 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
             showMessage("Nur eigene Favoriten können als Kachel angepinnt werden.")
             return
         }
-        viewModelScope.launch {
-            repository.updateFavorite(
-                favorite.id,
-                UpdateFavoriteRequest(isQuickTile = !favorite.isQuickTile),
-            )
-                .onSuccess { refreshFavorites() }
-                .onFailure { handleError(it) }
-        }
+        repository.updateCustomFavorite(favorite.id, isQuickTile = !favorite.isQuickTile)
+        refreshFavorites()
     }
 
     fun deleteFavorite(favoriteId: String) {
-        viewModelScope.launch {
-            repository.deleteFavorite(favoriteId)
-                .onSuccess {
-                    showMessage("Favorit gelöscht.")
-                    refreshFavorites()
-                }
-                .onFailure { handleError(it) }
-        }
+        repository.deleteCustomFavorite(favoriteId)
+        showMessage("Favorit gelöscht.")
+        refreshFavorites()
     }
 
     fun playRecentItem(item: RecentPlayItem) {
@@ -1044,19 +990,18 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when {
                 item.kind.equals("radio", ignoreCase = true) && !item.uri.isNullOrBlank() -> {
-                    repository.playRadio(deviceId, streamUrl = item.uri, name = item.title)
+                    repository.playRadio(deviceId, item.uri, item.title)
                 }
-                !item.itemId.isNullOrBlank() && !item.service.isNullOrBlank() -> {
+                !item.itemId.isNullOrBlank() && item.service.equals("amazon", ignoreCase = true) -> {
                     repository.playMusic(
-                        PlayMusicRequest(
-                            deviceId = deviceId,
-                            service = item.service,
-                            itemId = item.itemId,
+                        deviceId,
+                        MusicItem(
+                            id = item.itemId,
                             itemType = item.itemType ?: "track",
                             title = item.title,
                             albumArtUrl = item.albumArtUrl,
-                            action = "play_now",
-                        )
+                            service = "amazon",
+                        ),
                     )
                 }
                 else -> {
@@ -1066,7 +1011,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
             }
                 .onSuccess { result ->
                     result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
-                    showMessage(result.message.ifBlank { "Spielt: ${item.title}" })
+                    showMessage(result.message)
                     refreshQueue(deviceId)
                 }
                 .onFailure { handleError(it) }
@@ -1075,23 +1020,15 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
 
     // Radio
     fun refreshRadio() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(radioLoading = true) }
-            repository.getRadioStations()
-                .onSuccess { response -> _uiState.update { it.copy(radioStations = response.stations) } }
-                .onFailure { handleError(it, silent = true) }
-            _uiState.update { it.copy(radioLoading = false) }
-        }
+        _uiState.update { it.copy(radioStations = repository.getRadioStations()) }
     }
 
     fun validateRadioUrl(streamUrl: String) {
         if (streamUrl.isBlank()) return
         viewModelScope.launch {
             _uiState.update { it.copy(radioValidating = true, radioValidationResult = null) }
-            repository.validateRadioStream(streamUrl)
-                .onSuccess { result -> _uiState.update { it.copy(radioValidationResult = result) } }
-                .onFailure { handleError(it) }
-            _uiState.update { it.copy(radioValidating = false) }
+            val result = repository.validateRadioStream(streamUrl)
+            _uiState.update { it.copy(radioValidating = false, radioValidationResult = result) }
         }
     }
 
@@ -1101,65 +1038,29 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createRadioStation(name: String, streamUrl: String, genre: String?, validate: Boolean = true) {
         viewModelScope.launch {
-            repository.createRadioStation(
-                CreateRadioRequest(
-                    name = name.trim(),
-                    streamUrl = streamUrl.trim(),
-                    genre = genre?.trim()?.ifBlank { null },
-                    validateStream = validate,
-                )
-            )
+            repository.createRadioStation(name, streamUrl, genre, validate)
                 .onSuccess { station ->
                     showMessage("Sender „${station.name}“ gespeichert.")
-                    _uiState.update { it.copy(radioValidationResult = null) }
-                    refreshRadio()
-                }
-                .onFailure { handleError(it) }
-        }
-    }
-
-    fun updateRadioStation(stationId: String, name: String, streamUrl: String, genre: String?) {
-        viewModelScope.launch {
-            repository.updateRadioStation(
-                stationId,
-                UpdateRadioRequest(
-                    name = name.trim(),
-                    streamUrl = streamUrl.trim(),
-                    genre = genre?.trim()?.ifBlank { null },
-                ),
-            )
-                .onSuccess {
-                    showMessage("Radiosender aktualisiert.")
-                    refreshRadio()
+                    _uiState.update { it.copy(radioValidationResult = null, radioStations = repository.getRadioStations()) }
                 }
                 .onFailure { handleError(it) }
         }
     }
 
     fun deleteRadioStation(stationId: String) {
-        viewModelScope.launch {
-            repository.deleteRadioStation(stationId)
-                .onSuccess {
-                    showMessage("Radiosender entfernt.")
-                    refreshRadio()
-                }
-                .onFailure { handleError(it) }
-        }
+        repository.deleteRadioStation(stationId)
+        _uiState.update { it.copy(radioStations = repository.getRadioStations()) }
+        showMessage("Radiosender entfernt.")
     }
 
     fun playRadioStation(station: RadioStation) {
         val deviceId = requireDeviceId() ?: return
         viewModelScope.launch {
-            repository.playRadio(
-                deviceId = deviceId,
-                stationId = station.id,
-                streamUrl = station.streamUrl,
-                name = station.name,
-            )
+            repository.playRadio(deviceId, station.streamUrl, station.name, station.id)
                 .onSuccess { result ->
                     result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
                     showMessage("Spielt Radio: ${station.name}")
-                    refreshRecent()
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
                 }
                 .onFailure { handleError(it) }
         }
@@ -1178,96 +1079,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Local Media
-    fun refreshLocalMedia(query: String = _uiState.value.localQuery) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(localLoading = true, localQuery = query) }
-            repository.getLocalMedia(query = query)
-                .onSuccess { response ->
-                    _uiState.update {
-                        it.copy(
-                            localMediaEnabled = response.enabled,
-                            localMediaDir = response.mediaDir,
-                            localTracks = response.tracks,
-                            localTotal = response.total,
-                        )
-                    }
-                }
-                .onFailure { handleError(it, silent = true) }
-            _uiState.update { it.copy(localLoading = false) }
-        }
-    }
-
-    fun scanLocalMedia() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(localScanning = true) }
-            repository.scanLocalMedia()
-                .onSuccess { response ->
-                    showMessage("${response.tracks} lokale Titel erkannt (${response.scanned} Dateien geprüft).")
-                    refreshLocalMedia()
-                }
-                .onFailure { handleError(it) }
-            _uiState.update { it.copy(localScanning = false) }
-        }
-    }
-
-    fun playLocalTrack(track: LocalTrack, action: String = "play_now") {
-        val deviceId = requireDeviceId() ?: return
-        viewModelScope.launch {
-            repository.playLocalMedia(deviceId, track.id, action)
-                .onSuccess { result ->
-                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
-                    val msg = when (action) {
-                        "play_next" -> "Als Nächstes: ${track.title}"
-                        "add_to_queue" -> "Eingereiht: ${track.title}"
-                        else -> "Spielt: ${track.title}"
-                    }
-                    showMessage(msg)
-                    refreshQueue(deviceId)
-                    refreshRecent()
-                }
-                .onFailure { handleError(it) }
-        }
-    }
-
-    // Settings
-    fun saveConnectionSettings(url: String, token: String) {
-        repository.saveConnection(url, token)
-        testConnection(silent = false)
-        if (token.trim().isNotEmpty()) {
-            refreshAll()
-        }
-    }
-
-    fun testConnection(silent: Boolean = false) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(healthCheckInProgress = true, healthCheckError = null) }
-            repository.getHealth()
-                .onSuccess { health ->
-                    _uiState.update {
-                        it.copy(
-                            health = health,
-                            healthCheckInProgress = false,
-                            healthCheckError = null,
-                        )
-                    }
-                    if (!silent) {
-                        showMessage("Verbindung erfolgreich (Backend v${health.version.ifBlank { "?" }}).")
-                    }
-                }
-                .onFailure { error ->
-                    val apiErr = repository.asApiError(error)
-                    _uiState.update {
-                        it.copy(
-                            healthCheckInProgress = false,
-                            healthCheckError = apiErr.message,
-                        )
-                    }
-                    if (!silent) showMessage(apiErr.message)
-                }
-        }
-    }
-
+    // Theme Settings
     fun setThemeMode(mode: ThemeMode) = repository.updateThemeMode(mode)
     fun setDynamicColor(enabled: Boolean) = repository.updateDynamicColor(enabled)
 
@@ -1288,7 +1100,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     private fun requireDeviceId(): String? {
         val id = _uiState.value.selectedDeviceId.ifBlank { repository.currentDeviceId() }
         if (id.isBlank()) {
-            showMessage("Bitte wähle zuerst einen Sonos-Lautsprecher aus.")
+            showMessage("Bitte füge zuerst eine Sonos-Box per IP-Adresse hinzu.")
             return null
         }
         return id
@@ -1296,7 +1108,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun resolveSelectedDeviceId(current: String, availableIds: List<String>): String {
         if (current.isNotBlank() && current in availableIds) return current
-        return availableIds.firstOrNull() ?: current
+        return availableIds.firstOrNull() ?: ""
     }
 
     private fun handleError(throwable: Throwable, silent: Boolean = false) {

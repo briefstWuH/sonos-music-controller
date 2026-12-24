@@ -28,6 +28,7 @@ data class AppPreferences(
     val selectedDeviceId: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
+    val amazonBannerDismissed: Boolean = false,
 )
 
 /**
@@ -61,6 +62,11 @@ class SecureCredentialStore(
         _preferences.value = _preferences.value.copy(dynamicColor = enabled)
     }
 
+    fun updateAmazonBannerDismissed(dismissed: Boolean) {
+        prefs.edit().putBoolean(KEY_AMAZON_BANNER_DISMISSED, dismissed).apply()
+        _preferences.value = _preferences.value.copy(amazonBannerDismissed = dismissed)
+    }
+
     override fun loadTokens(): AmazonTokenPair? {
         val raw = prefs.getString(KEY_AMAZON_TOKENS_ENC, null) ?: return null
         val decrypted = decryptOrClear(raw, KEY_AMAZON_TOKENS_ENC) ?: return null
@@ -75,7 +81,11 @@ class SecureCredentialStore(
     }
 
     override fun clearTokens() {
-        prefs.edit().remove(KEY_AMAZON_TOKENS_ENC).apply()
+        prefs.edit()
+            .remove(KEY_AMAZON_TOKENS_ENC)
+            .putBoolean(KEY_AMAZON_BANNER_DISMISSED, false)
+            .apply()
+        _preferences.value = _preferences.value.copy(amazonBannerDismissed = false)
     }
 
     override fun loadPendingLink(): PendingAmazonLink? {
@@ -101,10 +111,12 @@ class SecureCredentialStore(
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
             ?: ThemeMode.SYSTEM
         val dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+        val amazonBannerDismissed = prefs.getBoolean(KEY_AMAZON_BANNER_DISMISSED, false)
         return AppPreferences(
             selectedDeviceId = selectedDeviceId,
             themeMode = themeMode,
             dynamicColor = dynamicColor,
+            amazonBannerDismissed = amazonBannerDismissed,
         )
     }
 
@@ -164,5 +176,6 @@ class SecureCredentialStore(
         private const val KEY_SELECTED_DEVICE_ID = "selected_device_id"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        private const val KEY_AMAZON_BANNER_DISMISSED = "amazon_banner_dismissed"
     }
 }

@@ -102,6 +102,7 @@ class SonosRepository(
 
     fun updateThemeMode(mode: ThemeMode) = credentialStore.updateThemeMode(mode)
     fun updateDynamicColor(enabled: Boolean) = credentialStore.updateDynamicColor(enabled)
+    fun updateAmazonBannerDismissed(dismissed: Boolean) = credentialStore.updateAmazonBannerDismissed(dismissed)
 
     fun currentDeviceId(): String {
         val selected = credentialStore.current().selectedDeviceId

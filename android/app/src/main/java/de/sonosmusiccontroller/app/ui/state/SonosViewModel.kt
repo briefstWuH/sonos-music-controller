@@ -1082,6 +1082,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     // Theme Settings
     fun setThemeMode(mode: ThemeMode) = repository.updateThemeMode(mode)
     fun setDynamicColor(enabled: Boolean) = repository.updateDynamicColor(enabled)
+    fun setAmazonBannerDismissed(dismissed: Boolean) = repository.updateAmazonBannerDismissed(dismissed)
 
     // Sheet toggles
     fun setNowPlayingOpen(open: Boolean) {

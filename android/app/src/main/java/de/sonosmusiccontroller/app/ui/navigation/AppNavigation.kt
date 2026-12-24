@@ -125,6 +125,8 @@ fun SonosAppShell(
                 onBeginAmazonAuth = viewModel::beginAmazonAuth,
                 onCompleteAmazonAuth = viewModel::completeAmazonAuth,
                 onLogoutAmazonAuth = viewModel::logoutAmazonAuth,
+                onDismissAmazonBanner = { viewModel.setAmazonBannerDismissed(true) },
+                onShowAmazonBanner = { viewModel.setAmazonBannerDismissed(false) },
                 onOpenUrl = onOpenUrl,
                 onOpenBrowseItem = viewModel::openBrowseItem,
                 onPopBrowse = viewModel::popBrowseLevel,

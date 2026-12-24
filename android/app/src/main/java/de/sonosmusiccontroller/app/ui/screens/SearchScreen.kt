@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -46,6 +48,8 @@ fun SearchScreen(
     onBeginAmazonAuth: () -> Unit,
     onCompleteAmazonAuth: () -> Unit,
     onLogoutAmazonAuth: () -> Unit,
+    onDismissAmazonBanner: () -> Unit,
+    onShowAmazonBanner: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenBrowseItem: (MusicItem) -> Unit,
     onPopBrowse: () -> Unit,
@@ -66,30 +70,51 @@ fun SearchScreen(
         return
     }
 
+    val showAmazonBanner = !state.amazonAuth.authenticated || !state.preferences.amazonBannerDismissed
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(
-                text = "Suche",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Suche",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (!showAmazonBanner) {
+                    IconButton(onClick = onShowAmazonBanner) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDone,
+                            contentDescription = "Amazon-Status anzeigen",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
         }
 
-        item {
-            AmazonStatusCard(
-                status = state.amazonAuth,
-                busy = state.amazonAuthBusy,
-                onBeginAuth = onBeginAmazonAuth,
-                onCompleteAuth = onCompleteAmazonAuth,
-                onLogout = onLogoutAmazonAuth,
-                onOpenPendingUrl = onOpenUrl,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+        if (showAmazonBanner) {
+            item {
+                AmazonStatusCard(
+                    status = state.amazonAuth,
+                    busy = state.amazonAuthBusy,
+                    onBeginAuth = onBeginAmazonAuth,
+                    onCompleteAuth = onCompleteAmazonAuth,
+                    onLogout = onLogoutAmazonAuth,
+                    onOpenPendingUrl = onOpenUrl,
+                    onDismiss = if (state.amazonAuth.authenticated) onDismissAmazonBanner else null,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
         }
 
         item {

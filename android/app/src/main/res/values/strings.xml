@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sonos Musik</string>
+    <string name="qs_tile_label">Sonos</string>
+    <string name="widget_description">Steuere Wiedergabe und Lautstärke deines aktiven Sonos-Lautsprechers.</string>
+    <string name="widget_no_speaker">Kein Lautsprecher</string>
+    <string name="widget_nothing_playing">Nichts wird abgespielt</string>
+    <string name="notification_channel_name">Sonos-Wiedergabe</string>
+    <string name="notification_channel_desc">Steuerung des aktiven Sonos-Lautsprechers</string>
+    <string name="action_play_pause">Wiedergabe / Pause</string>
+    <string name="action_next">Nächster Titel</string>
+    <string name="action_volume_down">Leiser</string>
+    <string name="action_volume_up">Lauter</string>
+</resources>

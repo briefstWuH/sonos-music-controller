@@ -1,0 +1,338 @@
+package de.sonosmusiccontroller.app.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import de.sonosmusiccontroller.app.ui.components.ArtworkImage
+import de.sonosmusiccontroller.app.ui.components.EmptyStateCard
+import de.sonosmusiccontroller.app.ui.format.Formatters
+import de.sonosmusiccontroller.app.ui.state.MainUiState
+
+@Composable
+fun QueueScreen(
+    state: MainUiState,
+    onRefresh: () -> Unit,
+    onPlayItem: (Int) -> Unit,
+    onRemoveItem: (Int) -> Unit,
+    onReorder: (fromIndex: Int, toIndex: Int) -> Unit,
+    onClearQueue: () -> Unit,
+    onSaveQueue: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var showClearDialog by remember { mutableStateOf(false) }
+    var draggedIndex by remember { mutableStateOf<Int?>(null) }
+    var dragDeltaY by remember { mutableFloatStateOf(0f) }
+    val itemHeightPx = with(LocalDensity.current) { 78.dp.toPx() }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Warteschlange",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "${state.activeDevice?.name ?: "Kein Raum"} • ${state.queueItems.size} Titel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Aktualisieren")
+                }
+                IconButton(
+                    onClick = { showSaveDialog = true },
+                    enabled = state.queueItems.isNotEmpty(),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "Als Playlist speichern")
+                }
+                IconButton(
+                    onClick = { showClearDialog = true },
+                    enabled = state.queueItems.isNotEmpty(),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Warteschlange leeren")
+                }
+            }
+        }
+
+        when {
+            state.queueLoading && state.queueItems.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.queueItems.isEmpty() -> {
+                Box(Modifier.padding(16.dp)) {
+                    EmptyStateCard(
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        title = "Warteschlange ist leer",
+                        message = "Füge Titel, Alben oder Playlists aus der Suche oder Bibliothek hinzu.",
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(
+                        items = state.queueItems,
+                        key = { idx, item -> "${item.uri}_${item.title}_$idx" },
+                    ) { listIdx, item ->
+                        val isDragging = draggedIndex == listIdx
+                        val containerColor = if (item.isCurrent) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragDeltaY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                    shadowElevation = if (isDragging) 12f else 0f
+                                }
+                                .clickable { onPlayItem(item.index) }
+                                .pointerInput(state.queueItems.size, listIdx) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            draggedIndex = listIdx
+                                            dragDeltaY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedIndex = null
+                                            dragDeltaY = 0f
+                                        },
+                                        onDragEnd = {
+                                            val from = draggedIndex
+                                            if (from != null) {
+                                                val offsetSteps = (dragDeltaY / itemHeightPx).toInt()
+                                                val target = (from + offsetSteps).coerceIn(0, state.queueItems.lastIndex)
+                                                if (target != from) {
+                                                    onReorder(state.queueItems[from].index, state.queueItems[target].index)
+                                                }
+                                            }
+                                            draggedIndex = null
+                                            dragDeltaY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragDeltaY += dragAmount.y
+                                        },
+                                    )
+                                },
+                            shape = RoundedCornerShape(14.dp),
+                            color = containerColor,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = if (item.isCurrent) Icons.Rounded.GraphicEq else Icons.Rounded.DragHandle,
+                                    contentDescription = "Gedrückt halten zum Verschieben",
+                                    tint = if (item.isCurrent) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                                ArtworkImage(
+                                    rawUrl = item.albumArtUrl,
+                                    backendUrl = state.preferences.backendUrl,
+                                    contentDescription = item.title,
+                                    cornerRadius = 8.dp,
+                                    modifier = Modifier.size(48.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (item.isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = listOfNotNull(
+                                            item.artist.ifBlank { null },
+                                            Formatters.formatDuration(item.durationSeconds).takeIf { item.durationSeconds > 0 },
+                                        ).joinToString(" • ").ifBlank { "Titel ${item.index + 1}" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (listIdx > 0) {
+                                    IconButton(
+                                        onClick = {
+                                            onReorder(item.index, state.queueItems[listIdx - 1].index)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ArrowUpward,
+                                            contentDescription = "Nach oben",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                if (listIdx < state.queueItems.lastIndex) {
+                                    IconButton(
+                                        onClick = {
+                                            onReorder(item.index, state.queueItems[listIdx + 1].index)
+                                        },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ArrowDownward,
+                                            contentDescription = "Nach unten",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { onRemoveItem(item.index) },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Entfernen",
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSaveDialog) {
+        var title by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            title = { Text("Warteschlange speichern") },
+            text = {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Name der Playlist") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSaveDialog = false
+                        onSaveQueue(title)
+                    },
+                    enabled = title.isNotBlank(),
+                ) {
+                    Text("Speichern")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false }) {
+                    Text("Abbrechen")
+                }
+            },
+        )
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("Warteschlange leeren?") },
+            text = { Text("Alle Titel werden aus der aktuellen Warteschlange entfernt.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearDialog = false
+                        onClearQueue()
+                    },
+                ) {
+                    Text("Leeren")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) {
+                    Text("Abbrechen")
+                }
+            },
+        )
+    }
+}

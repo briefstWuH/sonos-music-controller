@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Secrets & local config
+*.env
+.env*
+*.key
+*.enc
+*token*.json
+*.token
+token.key
+amazon_tokens.*
+pending_auth.*
+local.properties
+*.jks
+*.keystore
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+
+# OS / Editor / Logs
+.DS_Store
+*.log
+
+# Build artifacts
+deployment/artifacts/*.apk

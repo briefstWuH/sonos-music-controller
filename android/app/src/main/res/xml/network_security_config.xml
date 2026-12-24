@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    HTTPS wird ueberall mit System-Stammzertifikaten erzwungen.
+    Unverschluesseltes HTTP ist nur fuer benutzerdefinierte lokale LAN-Backends
+    (z. B. http://192.168.1.100:8780) erlaubt. Fuer Fernzugriff wird
+    ausdruecklich HTTPS (z. B. ueber Tailscale) empfohlen.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

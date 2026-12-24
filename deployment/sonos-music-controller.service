@@ -1,0 +1,17 @@
+[Unit]
+Description=Sonos Music Controller FastAPI Backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos/sonos-music-controller/backend
+EnvironmentFile=%h/.config/sonos-music-controller/config.env
+ExecStart=%h/repos/sonos-music-controller/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8780 --no-access-log
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

@@ -454,7 +454,7 @@ class SonosSoapClient(
         )
     }
 
-    suspend fun getMediaUri(coordinatorIp: String): String {
+    suspend fun getMediaInfo(coordinatorIp: String): Map<String, String> {
         return runCatching {
             call(
                 coordinatorIp,
@@ -462,8 +462,12 @@ class SonosSoapClient(
                 "AVTransport",
                 "GetMediaInfo",
                 mapOf("InstanceID" to "0"),
-            )["CurrentURI"].orEmpty()
-        }.getOrDefault("")
+            )
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun getMediaUri(coordinatorIp: String): String {
+        return getMediaInfo(coordinatorIp)["CurrentURI"].orEmpty()
     }
 
     suspend fun getCurrentPlayMode(coordinatorIp: String): Pair<Boolean, String> {
@@ -724,20 +728,37 @@ class SonosSoapClient(
         val trackNumber = position["Track"]?.toIntOrNull() ?: 0
         val canSeek = actionsRaw.contains("Seek", ignoreCase = true) && durationSec > 0
 
-        val currentTrack = if (didl != null || trackUri != null) {
-            val title = didl?.title?.takeIf { it.isNotBlank() }
-                ?: if (trackUri?.contains("x-sonosapi-stream") == true) "Radio" else ""
+        val initialSource = detectSource(trackUri, metaRaw)
+        val shouldFetchMediaInfo = initialSource == "radio" ||
+            didl == null ||
+            SonosXmlUtils.isRawStreamTitle(didl.title) ||
+            didl.albumArtUri.isNullOrBlank()
+        val mediaInfo = if (shouldFetchMediaInfo) getMediaInfo(coordinatorIp) else emptyMap()
+        val mediaUri = mediaInfo["CurrentURI"]?.takeIf { it.isNotBlank() }
+        val mediaMetaRaw = mediaInfo["CurrentURIMetaData"].orEmpty()
+        val mediaDidl = SonosXmlUtils.parseDidlLite(mediaMetaRaw).firstOrNull()
+        val effectiveSource = detectSource(trackUri ?: mediaUri, "$metaRaw $mediaMetaRaw")
+
+        val currentTrack = if (didl != null || mediaDidl != null || trackUri != null) {
+            val (title, artist, album) = resolveTrackDisplayMetadata(
+                didl = didl,
+                mediaDidl = mediaDidl,
+                effectiveSource = effectiveSource,
+            )
             TrackInfo(
                 title = title,
-                artist = didl?.creator.orEmpty(),
-                album = didl?.album.orEmpty(),
-                albumArtUrl = UrlUtils.resolveSpeakerArtworkUrl(didl?.albumArtUri, coordinatorIp),
+                artist = artist,
+                album = album,
+                albumArtUrl = UrlUtils.resolveSpeakerArtworkUrl(
+                    didl?.albumArtUri ?: mediaDidl?.albumArtUri,
+                    coordinatorIp,
+                ),
                 durationSeconds = durationSec,
                 positionSeconds = relPosSec,
                 remainingSeconds = (durationSec - relPosSec).coerceAtLeast(0),
                 queuePosition = trackNumber,
-                source = detectSource(trackUri, metaRaw),
-                uri = trackUri,
+                source = effectiveSource,
+                uri = trackUri ?: mediaUri,
                 canSeek = canSeek,
             )
         } else {
@@ -850,6 +871,47 @@ class SonosSoapClient(
                 "SHUFFLE" -> true to "ALL"
                 "SHUFFLE_REPEAT_ONE" -> true to "ONE"
                 else -> false to "OFF"
+            }
+        }
+
+        internal fun resolveTrackDisplayMetadata(
+            didl: DidlEntry?,
+            mediaDidl: DidlEntry?,
+            effectiveSource: String,
+        ): Triple<String, String, String> {
+            val stationName = mediaDidl?.title?.trim()?.takeIf { !SonosXmlUtils.isRawStreamTitle(it) }
+            val rawTrackTitle = didl?.title?.trim()?.takeIf { !SonosXmlUtils.isRawStreamTitle(it) }
+            val isRadioLike = effectiveSource == "radio" || SonosXmlUtils.isRawStreamTitle(didl?.title)
+
+            return if (isRadioLike) {
+                val streamMeta = SonosXmlUtils.parseRadioStreamContent(didl?.streamContent)
+                when {
+                    streamMeta != null && !streamMeta.second.isNullOrBlank() -> Triple(
+                        streamMeta.first,
+                        streamMeta.second!!,
+                        stationName.orEmpty(),
+                    )
+                    stationName != null -> Triple(
+                        stationName,
+                        streamMeta?.first
+                            ?: didl?.creator?.trim()?.takeIf { it.isNotBlank() }
+                            ?: "Live-Radio",
+                        "",
+                    )
+                    else -> Triple(
+                        streamMeta?.first ?: rawTrackTitle ?: "Live-Radio",
+                        streamMeta?.second
+                            ?: didl?.creator?.trim()?.takeIf { it.isNotBlank() }
+                            ?: "Live-Radio",
+                        "",
+                    )
+                }
+            } else {
+                Triple(
+                    rawTrackTitle ?: stationName ?: "",
+                    didl?.creator.orEmpty(),
+                    didl?.album.orEmpty(),
+                )
             }
         }
 

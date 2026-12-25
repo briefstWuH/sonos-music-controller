@@ -44,6 +44,13 @@ class UrlUtilsTest {
             "https://m.media-amazon.com/images/cover.jpg",
             UrlUtils.resolveSpeakerArtworkUrl("https://m.media-amazon.com/images/cover.jpg", "192.168.1.50"),
         )
+        assertEquals(
+            "https://cdn-profiles.tunein.com/s99172/images/logog.jpg?t=1",
+            UrlUtils.resolveSpeakerArtworkUrl(
+                "https://sali.sonos.superhi.fi/image?w=60&image=https%3A%2F%2Fcdn-profiles.tunein.com%2Fs99172%2Fimages%2Flogog.jpg%3Ft%3D1&partnerId=tunein",
+                "192.168.1.50",
+            ),
+        )
         assertNull(UrlUtils.resolveSpeakerArtworkUrl("  ", "192.168.1.50"))
     }
 

@@ -42,12 +42,34 @@ object UrlUtils {
         if (candidate.startsWith("http://", ignoreCase = true) ||
             candidate.startsWith("https://", ignoreCase = true)
         ) {
-            return candidate
+            return unwrapSonosThumbnailProxy(candidate) ?: candidate
         }
         val ip = speakerIp?.let(::normalizeIpAddress).orEmpty()
         if (ip.isEmpty()) return null
         val path = if (candidate.startsWith("/")) candidate else "/$candidate"
         return "http://$ip:1400$path"
+    }
+
+    private fun unwrapSonosThumbnailProxy(url: String): String? {
+        return runCatching {
+            val uri = URI(url)
+            val host = uri.host?.lowercase() ?: return@runCatching null
+            if (host != "sali.sonos.superhi.fi") return@runCatching null
+            val query = uri.rawQuery ?: return@runCatching null
+            val imageParam = query.split('&')
+                .firstOrNull { it.startsWith("image=") }
+                ?.substringAfter("image=")
+                ?.takeIf { it.isNotBlank() }
+                ?: return@runCatching null
+            val decoded = java.net.URLDecoder.decode(imageParam, Charsets.UTF_8.name())
+            if (decoded.startsWith("https://", ignoreCase = true) ||
+                decoded.startsWith("http://", ignoreCase = true)
+            ) {
+                decoded
+            } else {
+                null
+            }
+        }.getOrNull()
     }
 
     fun extractHostFromUrl(rawUrl: String?): String? {

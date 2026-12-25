@@ -154,11 +154,18 @@ fun NowPlayingSheet(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
+            val subtitleText = listOfNotNull(
+                track?.artist?.takeIf { it.isNotBlank() },
+                track?.album?.takeIf { it.isNotBlank() },
+            ).joinToString(" • ").ifBlank {
+                when {
+                    track == null || track.title.isBlank() -> "Wähle Musik oder einen Sender aus"
+                    track.source == "radio" -> "Live-Radio"
+                    else -> status.roomName.ifBlank { "Sonos" }
+                }
+            }
             Text(
-                text = listOfNotNull(
-                    track?.artist?.takeIf { it.isNotBlank() },
-                    track?.album?.takeIf { it.isNotBlank() },
-                ).joinToString(" • ").ifBlank { "Wähle Musik oder einen Sender aus" },
+                text = subtitleText,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -168,42 +175,73 @@ fun NowPlayingSheet(
 
             Spacer(Modifier.height(18.dp))
 
-            Slider(
-                value = if (duration > 0) seekPos.coerceIn(0f, duration.toFloat()) else 0f,
-                onValueChange = {
-                    if (canSeek) {
-                        isSeeking = true
-                        seekPos = it
-                    }
-                },
-                onValueChangeFinished = {
-                    if (canSeek) {
-                        isSeeking = false
-                        onSeek(seekPos.toInt())
-                    }
-                },
-                enabled = canSeek,
-                valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = Formatters.formatDuration(seekPos.toInt()),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = if (duration > 0) {
-                        Formatters.formatRemaining((duration - seekPos.toInt()).coerceAtLeast(0))
-                    } else {
-                        "Live"
+            if (duration > 0 || canSeek) {
+                Slider(
+                    value = if (duration > 0) seekPos.coerceIn(0f, duration.toFloat()) else 0f,
+                    onValueChange = {
+                        if (canSeek) {
+                            isSeeking = true
+                            seekPos = it
+                        }
                     },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onValueChangeFinished = {
+                        if (canSeek) {
+                            isSeeking = false
+                            onSeek(seekPos.toInt())
+                        }
+                    },
+                    enabled = canSeek,
+                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = Formatters.formatDuration(seekPos.toInt()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (duration > 0) {
+                            Formatters.formatRemaining((duration - seekPos.toInt()).coerceAtLeast(0))
+                        } else {
+                            "Live"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (track != null && track.title.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "LIVE",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (seekPos.toInt() > 0) {
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = Formatters.formatDuration(seekPos.toInt()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(16.dp))

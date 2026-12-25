@@ -31,6 +31,7 @@ data class DidlEntry(
     val resProtocolInfo: String?,
     val resMd: String?,
     val desc: String?,
+    val streamContent: String? = null,
 )
 
 data class ZoneGroupInfo(
@@ -261,6 +262,7 @@ object SonosXmlUtils {
                     resProtocolInfo = resEl?.getAttribute("protocolInfo")?.takeIf { it.isNotBlank() },
                     resMd = childText(child, "resMD")?.takeIf { it.isNotBlank() },
                     desc = childText(child, "desc")?.takeIf { it.isNotBlank() },
+                    streamContent = childText(child, "streamContent")?.takeIf { it.isNotBlank() },
                 )
             )
         }
@@ -435,5 +437,75 @@ object SonosXmlUtils {
 
     fun computeReorderInsertBefore(fromIndex: Int, toIndex: Int): Int {
         return if (fromIndex < toIndex) toIndex + 2 else toIndex + 1
+    }
+
+    fun isRawStreamTitle(title: String?): Boolean {
+        val t = title?.trim().orEmpty()
+        if (t.isEmpty()) return true
+        val lower = t.lowercase(java.util.Locale.ROOT)
+        if (lower.startsWith("http://") ||
+            lower.startsWith("https://") ||
+            lower.startsWith("x-rincon-") ||
+            lower.startsWith("x-sonosapi-") ||
+            lower.startsWith("hls-radio:") ||
+            lower.startsWith("aac://")
+        ) {
+            return true
+        }
+        val beforeQuery = lower.substringBefore('?')
+        val hasAudioExt = beforeQuery.endsWith(".mp3") ||
+            beforeQuery.endsWith(".aac") ||
+            beforeQuery.endsWith(".m3u8") ||
+            beforeQuery.endsWith(".pls") ||
+            beforeQuery.endsWith(".ogg") ||
+            beforeQuery.endsWith(".flac")
+        if (hasAudioExt) return true
+        if (t.contains('?') && t.contains('=')) return true
+        return false
+    }
+
+    /**
+     * Parst Sonos/TuneIn <r:streamContent>.
+     * Gibt Pair(titelOderText, interpretOptional) zurueck oder null bei Leer-/Status-Tokens.
+     */
+    fun parseRadioStreamContent(raw: String?): Pair<String, String?>? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val upper = trimmed.uppercase(java.util.Locale.ROOT)
+        if (upper == "ZPSTR_CONNECTING" || upper == "ZPSTR_BUFFERING" || upper.startsWith("BR_")) {
+            return null
+        }
+
+        // Structured Sonos/TuneIn format: TYPE=SNG|TITLE ...|ARTIST ...|ALBUM ...
+        if (trimmed.contains("|") && upper.contains("TITLE ")) {
+            val fields = trimmed.split("|")
+            var songTitle = ""
+            var artist = ""
+            for (part in fields) {
+                val p = part.trim()
+                when {
+                    p.startsWith("TITLE ", ignoreCase = true) -> songTitle = p.substring(6).trim()
+                    p.startsWith("ARTIST ", ignoreCase = true) -> artist = p.substring(7).trim()
+                }
+            }
+            if (songTitle.isNotBlank()) {
+                return songTitle to artist.takeIf { it.isNotBlank() }
+            }
+        }
+
+        val cleaned = trimmed
+            .trim('*', ' ', '-', '•', '|')
+            .trim()
+        if (cleaned.isEmpty()) return null
+
+        val dashIndex = cleaned.indexOf(" - ")
+        if (dashIndex > 0) {
+            val left = cleaned.substring(0, dashIndex).trim()
+            val right = cleaned.substring(dashIndex + 3).trim()
+            if (left.isNotEmpty() && right.isNotEmpty()) {
+                return right to left
+            }
+        }
+        return cleaned to null
     }
 }

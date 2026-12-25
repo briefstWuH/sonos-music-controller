@@ -1,6 +1,7 @@
 package de.sonosmusiccontroller.app
 
 import de.sonosmusiccontroller.app.data.direct.SonosSoapClient
+import de.sonosmusiccontroller.app.data.direct.SonosXmlUtils
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -166,6 +167,61 @@ class SonosSoapClientTest {
         assertTrue(seenActions.any { it.contains("AVTransport:1#Play") })
         assertTrue(seenActions.any { it.contains("AVTransport:1#Pause") })
         assertTrue(seenActions.any { it.contains("RenderingControl:1#SetVolume") })
+    }
+
+    @Test
+    fun getDeviceStatusMergesMediaInfoStationNameHdLogoAndStreamContentForRadio() = runTest {
+        val rawTrackMeta = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+              <item id="-1" parentID="-1" restricted="true">
+                <res protocolInfo="x-rincon-mp3radio:*:*:*">x-rincon-mp3radio://https://radio.example/stream.mp3?aggregator=tunein</res>
+                <r:streamContent>*** Die beste Musik</r:streamContent>
+                <dc:title>stream.mp3?aggregator=tunein&amp;cid=TEST123</dc:title>
+                <upnp:class>object.item</upnp:class>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+        val mediaMeta = """
+            <DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">
+              <item id="-1" parentID="-1" restricted="true">
+                <dc:title>Radio Beispiel</dc:title>
+                <upnp:class>object.item.audioItem.audioBroadcast</upnp:class>
+                <desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON77575_X_#Svc77575-0-Token</desc>
+                <upnp:albumArtURI>https://sali.sonos.superhi.fi/image?w=60&amp;image=https%3A%2F%2Fcdn-profiles.tunein.com%2Fs99172%2Fimages%2Flogog.jpg%3Ft%3D1&amp;partnerId=tunein</upnp:albumArtURI>
+              </item>
+            </DIDL-Lite>
+        """.trimIndent()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val action = request.getHeader("SOAPACTION").orEmpty()
+                return when {
+                    action.contains("#GetTransportInfo") -> soapOk("AVTransport", "GetTransportInfo", "<CurrentTransportState>PLAYING</CurrentTransportState>")
+                    action.contains("#GetPositionInfo") -> soapOk(
+                        "AVTransport",
+                        "GetPositionInfo",
+                        "<Track>1</Track><TrackDuration>0:00:00</TrackDuration><RelTime>0:00:05</RelTime><TrackURI>x-rincon-mp3radio://https://radio.example/stream.mp3?aggregator=tunein</TrackURI><TrackMetaData>${SonosXmlUtils.xmlEscape(rawTrackMeta)}</TrackMetaData>",
+                    )
+                    action.contains("#GetMediaInfo") -> soapOk(
+                        "AVTransport",
+                        "GetMediaInfo",
+                        "<CurrentURI>x-sonosapi-stream:tunein%3a12345?sid=303&amp;flags=8232&amp;sn=1</CurrentURI><CurrentURIMetaData>${SonosXmlUtils.xmlEscape(mediaMeta)}</CurrentURIMetaData>",
+                    )
+                    action.contains("#GetTransportSettings") -> soapOk("AVTransport", "GetTransportSettings", "<PlayMode>NORMAL</PlayMode>")
+                    action.contains("#GetCrossfadeMode") -> soapOk("AVTransport", "GetCrossfadeMode", "<CrossfadeMode>0</CrossfadeMode>")
+                    action.contains("#GetRemainingSleepTimerDuration") -> soapOk("AVTransport", "GetRemainingSleepTimerDuration", "<RemainingSleepTimerDuration></RemainingSleepTimerDuration>")
+                    action.contains("#GetCurrentTransportActions") -> soapOk("AVTransport", "GetCurrentTransportActions", "<Actions>Set, Stop, Pause, Play</Actions>")
+                    action.contains("#GetVolume") -> soapOk("RenderingControl", "GetVolume", "<CurrentVolume>11</CurrentVolume>")
+                    action.contains("#GetMute") -> soapOk("RenderingControl", "GetMute", "<CurrentMute>0</CurrentMute>")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        val status = client.getDeviceStatus(hostIp, hostIp, "RINCON_1", "Wohnzimmer")
+        assertEquals("Radio Beispiel", status.currentTrack?.title)
+        assertEquals("Die beste Musik", status.currentTrack?.artist)
+        assertEquals("https://cdn-profiles.tunein.com/s99172/images/logog.jpg?t=1", status.currentTrack?.albumArtUrl)
+        assertEquals("radio", status.currentTrack?.source)
+        assertFalse(status.currentTrack?.canSeek ?: true)
     }
 
     private fun soapOk(service: String, action: String, inner: String): MockResponse {

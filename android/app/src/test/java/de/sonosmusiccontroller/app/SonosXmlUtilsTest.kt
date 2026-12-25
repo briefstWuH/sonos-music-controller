@@ -144,4 +144,24 @@ class SonosXmlUtilsTest {
         assertEquals(3723, SonosXmlUtils.parseHhMmSs("01:02:03"))
         assertEquals(0, SonosXmlUtils.parseHhMmSs("NOT_IMPLEMENTED"))
     }
+
+    @Test
+    fun detectsRawStreamTitlesAndParsesStreamContent() {
+        assertTrue(SonosXmlUtils.isRawStreamTitle("stream.mp3?aggregator=tunein&cid=01FBS05PV4"))
+        assertTrue(SonosXmlUtils.isRawStreamTitle("https://example.com/live.aac"))
+        assertTrue(SonosXmlUtils.isRawStreamTitle("x-rincon-mp3radio://https://example.com/stream"))
+        assertTrue(SonosXmlUtils.isRawStreamTitle("  "))
+        assertFalse(SonosXmlUtils.isRawStreamTitle("Radio Beispiel"))
+        assertFalse(SonosXmlUtils.isRawStreamTitle("Last Christmas"))
+
+        assertEquals("Wir sind der Westen" to null, SonosXmlUtils.parseRadioStreamContent("*** Wir sind der Westen"))
+        assertEquals("Last Christmas" to "Wham!", SonosXmlUtils.parseRadioStreamContent("Wham! - Last Christmas"))
+        assertEquals(
+            "Jingle Bells" to "Test Artist",
+            SonosXmlUtils.parseRadioStreamContent("TYPE=SNG|TITLE Jingle Bells|ARTIST Test Artist|ALBUM X"),
+        )
+        assertNull(SonosXmlUtils.parseRadioStreamContent("ZPSTR_CONNECTING"))
+        assertNull(SonosXmlUtils.parseRadioStreamContent("ZPSTR_BUFFERING"))
+        assertNull(SonosXmlUtils.parseRadioStreamContent("   "))
+    }
 }

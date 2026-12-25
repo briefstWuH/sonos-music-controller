@@ -27,11 +27,16 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,10 +56,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import java.util.Locale
 import de.sonosmusiccontroller.app.ui.components.ArtworkImage
 import de.sonosmusiccontroller.app.ui.components.EmptyStateCard
 import de.sonosmusiccontroller.app.ui.format.Formatters
@@ -72,6 +80,8 @@ fun QueueScreen(
     modifier: Modifier = Modifier,
     onLoadMore: (() -> Unit)? = null,
     onFilterChange: ((String) -> Unit)? = null,
+    onToggleShuffle: (() -> Unit)? = null,
+    onCycleRepeat: (() -> Unit)? = null,
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -157,6 +167,85 @@ fun QueueScreen(
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = "Warteschlange leeren")
+                }
+            }
+        }
+
+        if (onToggleShuffle != null || onCycleRepeat != null) {
+            val shuffleActive = state.activeStatus?.shuffle ?: false
+            val repeatMode = state.activeStatus?.repeat?.uppercase(Locale.ROOT) ?: "OFF"
+            val repeatActive = repeatMode != "OFF"
+            val repeatIcon = if (repeatMode == "ONE") {
+                Icons.Rounded.RepeatOne
+            } else {
+                Icons.Rounded.Repeat
+            }
+            val repeatLabel = when (repeatMode) {
+                "ALL" -> "Wiederholen: Alle"
+                "ONE" -> "Wiederholen: Titel"
+                else -> "Wiederholen"
+            }
+            val repeatStateLabel = when (repeatMode) {
+                "ALL" -> "Alle"
+                "ONE" -> "Ein Titel"
+                else -> "Aus"
+            }
+            val controlsEnabled = state.activeStatus != null
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onToggleShuffle != null) {
+                    FilterChip(
+                        selected = shuffleActive,
+                        onClick = onToggleShuffle,
+                        enabled = controlsEnabled,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Zufall",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        modifier = Modifier.semantics {
+                            stateDescription = if (shuffleActive) "An" else "Aus"
+                        },
+                    )
+                }
+                if (onCycleRepeat != null) {
+                    FilterChip(
+                        selected = repeatActive,
+                        onClick = onCycleRepeat,
+                        enabled = controlsEnabled,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = repeatIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(FilterChipDefaults.IconSize),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = repeatLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        modifier = Modifier.semantics {
+                            stateDescription = repeatStateLabel
+                        },
+                    )
                 }
             }
         }

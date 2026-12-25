@@ -232,6 +232,8 @@ fun SonosAppShell(
                 onSaveQueue = viewModel::saveQueue,
                 onLoadMore = viewModel::loadMoreQueue,
                 onFilterChange = viewModel::updateQueueFilter,
+                onToggleShuffle = viewModel::toggleShuffle,
+                onCycleRepeat = viewModel::cycleRepeat,
                 modifier = modifier,
             )
             AppDestination.DEVICES -> DevicesSettingsScreen(

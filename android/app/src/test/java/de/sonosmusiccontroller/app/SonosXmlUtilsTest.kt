@@ -164,4 +164,102 @@ class SonosXmlUtilsTest {
         assertNull(SonosXmlUtils.parseRadioStreamContent("ZPSTR_BUFFERING"))
         assertNull(SonosXmlUtils.parseRadioStreamContent("   "))
     }
+
+    @Test
+    fun buildSonosPlaylistDidlMetadataEscapesSpecialChars() {
+        val didl = SonosXmlUtils.buildSonosPlaylistDidlMetadata(
+            objectId = "SQ:12&<\"x\"",
+            title = "Rock & Roll <\"Live\">",
+        )
+        assertTrue(didl.contains("""<container id="SQ:12&amp;&lt;&quot;x&quot;" parentID="SQ:" restricted="true">"""))
+        assertTrue(didl.contains("<dc:title>Rock &amp; Roll &lt;&quot;Live&quot;&gt;</dc:title>"))
+        assertTrue(didl.contains("<upnp:class>object.container.playlistContainer</upnp:class>"))
+    }
+
+    @Test
+    fun buildTrackDidlMetadataHandlesOptionalFieldsAndEscaping() {
+        val minimal = SonosXmlUtils.buildTrackDidlMetadata(title = "A & B <1>")
+        assertTrue(minimal.contains("<dc:title>A &amp; B &lt;1&gt;</dc:title>"))
+        assertTrue(minimal.contains("<upnp:class>object.item.audioItem.musicTrack</upnp:class>"))
+        assertFalse(minimal.contains("<dc:creator>"))
+        assertFalse(minimal.contains("<upnp:album>"))
+        assertFalse(minimal.contains("<upnp:albumArtURI>"))
+
+        val full = SonosXmlUtils.buildTrackDidlMetadata(
+            title = "Song \"One\"",
+            artist = "Simon & Garfunkel",
+            album = "Best <Of>",
+            albumArtUrl = "https://example.com/art.jpg?a=1&b=2",
+        )
+        assertTrue(full.contains("<dc:title>Song &quot;One&quot;</dc:title>"))
+        assertTrue(full.contains("<dc:creator>Simon &amp; Garfunkel</dc:creator>"))
+        assertTrue(full.contains("<upnp:album>Best &lt;Of&gt;</upnp:album>"))
+        assertTrue(full.contains("<upnp:albumArtURI>https://example.com/art.jpg?a=1&amp;b=2</upnp:albumArtURI>"))
+        assertTrue(full.contains("<upnp:class>object.item.audioItem.musicTrack</upnp:class>"))
+    }
+
+    @Test
+    fun buildLocalContainerDidlMetadataSetsParentIdAndEscapes() {
+        val didl = SonosXmlUtils.buildLocalContainerDidlMetadata(
+            objectId = "A:ALBUM/Best & \"Hits\"",
+            parentId = "A:ALBUM",
+            title = "Best <Hits> & More",
+        )
+        assertTrue(didl.contains("""<container id="A:ALBUM/Best &amp; &quot;Hits&quot;" parentID="A:ALBUM" restricted="true">"""))
+        assertTrue(didl.contains("<dc:title>Best &lt;Hits&gt; &amp; More</dc:title>"))
+        assertTrue(didl.contains("<upnp:class>object.container</upnp:class>"))
+    }
+
+    @Test
+    fun parseAlarmListHandlesAttributesChildFallbackVolumeClampAndEmpty() {
+        assertTrue(SonosXmlUtils.parseAlarmList("").isEmpty())
+        assertTrue(SonosXmlUtils.parseAlarmList("   ").isEmpty())
+
+        val xml = """
+            <Alarms>
+              <Alarm ID="1" StartTime="07:30:00" Duration="01:00:00" Recurrence="WEEKDAYS" Enabled="1"
+                     RoomUUID="RINCON_ROOM_A" ProgramURI="x-rincon-buzzer:0" ProgramMetaData=""
+                     PlayMode="NORMAL" Volume="140" IncludeLinkedZones="1" />
+              <Alarm>
+                <ID>2</ID>
+                <StartLocalTime>09:15:00</StartLocalTime>
+                <Duration>00:45:00</Duration>
+                <Recurrence>ON_06</Recurrence>
+                <Enabled>false</Enabled>
+                <RoomUUID>RINCON_ROOM_B</RoomUUID>
+                <ProgramURI>x-sonosapi-stream:s12345</ProgramURI>
+                <ProgramMetaData>&lt;DIDL-Lite/&gt;</ProgramMetaData>
+                <PlayMode>SHUFFLE</PlayMode>
+                <Volume>-10</Volume>
+                <IncludeLinkedZones>0</IncludeLinkedZones>
+              </Alarm>
+            </Alarms>
+        """.trimIndent()
+
+        val alarms = SonosXmlUtils.parseAlarmList(xml)
+        assertEquals(2, alarms.size)
+
+        val first = alarms[0]
+        assertEquals("1", first.id)
+        assertEquals("07:30:00", first.startLocalTime)
+        assertEquals("01:00:00", first.duration)
+        assertEquals("WEEKDAYS", first.recurrence)
+        assertTrue(first.enabled)
+        assertEquals("RINCON_ROOM_A", first.roomUuid)
+        assertEquals(100, first.volume)
+        assertTrue(first.includeLinkedZones)
+
+        val second = alarms[1]
+        assertEquals("2", second.id)
+        assertEquals("09:15:00", second.startLocalTime)
+        assertEquals("00:45:00", second.duration)
+        assertEquals("ON_06", second.recurrence)
+        assertFalse(second.enabled)
+        assertEquals("RINCON_ROOM_B", second.roomUuid)
+        assertEquals("x-sonosapi-stream:s12345", second.programUri)
+        assertEquals("<DIDL-Lite/>", second.programMetaData)
+        assertEquals("SHUFFLE", second.playMode)
+        assertEquals(0, second.volume)
+        assertFalse(second.includeLinkedZones)
+    }
 }

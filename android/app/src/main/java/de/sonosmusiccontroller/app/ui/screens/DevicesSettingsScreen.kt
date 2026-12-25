@@ -18,30 +18,43 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupWork
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Nfc
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.SpeakerGroup
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +64,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import de.sonosmusiccontroller.app.data.api.UrlUtils
+import de.sonosmusiccontroller.app.data.model.AudioInputInfo
+import de.sonosmusiccontroller.app.data.model.DeviceHardwareSettings
 import de.sonosmusiccontroller.app.data.model.DeviceInfo
 import de.sonosmusiccontroller.app.data.model.SpeakerGroup
 import de.sonosmusiccontroller.app.data.security.ThemeMode
@@ -60,7 +75,9 @@ import de.sonosmusiccontroller.app.ui.components.SectionHeader
 import de.sonosmusiccontroller.app.ui.components.SoundSettingsControls
 import de.sonosmusiccontroller.app.ui.components.VolumeControlRow
 import de.sonosmusiccontroller.app.ui.state.MainUiState
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DevicesSettingsScreen(
     state: MainUiState,
@@ -82,6 +99,19 @@ fun DevicesSettingsScreen(
     onCompleteAmazonAuth: () -> Unit,
     onLogoutAmazonAuth: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onPauseAll: (() -> Unit)? = null,
+    onStartPartyMode: (() -> Unit)? = null,
+    onUngroupAll: (() -> Unit)? = null,
+    onOpenAlarms: (() -> Unit)? = null,
+    onSetLedState: ((Boolean) -> Unit)? = null,
+    onSetButtonLockState: ((Boolean) -> Unit)? = null,
+    onSetVolumeLimit: ((String, Int?) -> Unit)? = null,
+    onPlayAudioInput: ((AudioInputInfo) -> Unit)? = null,
+    onRequestAutoPauseOnCall: ((Boolean) -> Unit)? = null,
+    onSetResumeAfterCall: ((Boolean) -> Unit)? = null,
+    onOpenNfcWrite: (() -> Unit)? = null,
+    onRequestExportBackup: (() -> Unit)? = null,
+    onRequestImportBackup: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var showAddSpeakerDialog by remember { mutableStateOf(false) }
@@ -198,6 +228,56 @@ fun DevicesSettingsScreen(
                 onAction = if (state.devices.size >= 2) ({ showGroupDialog = true }) else null,
             )
         }
+        if (state.devices.isNotEmpty()) {
+            item {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { onPauseAll?.invoke() },
+                        enabled = !state.householdActionBusy && onPauseAll != null,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PauseCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Alle pausieren")
+                    }
+                    if (state.devices.size >= 2) {
+                        FilledTonalButton(
+                            onClick = { onStartPartyMode?.invoke() },
+                            enabled = !state.householdActionBusy && onStartPartyMode != null,
+                        ) {
+                            Icon(
+                                Icons.Rounded.SpeakerGroup,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Überall abspielen")
+                        }
+                    }
+                    if (state.groups.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { onUngroupAll?.invoke() },
+                            enabled = !state.householdActionBusy && onUngroupAll != null,
+                        ) {
+                            Icon(
+                                Icons.Rounded.LinkOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Alle trennen")
+                        }
+                    }
+                }
+            }
+        }
         if (state.groups.isEmpty()) {
             item {
                 Text(
@@ -214,6 +294,55 @@ fun DevicesSettingsScreen(
                     onToggleMute = { onSetGroupMute(group.coordinatorId, !group.mute) },
                     onRemoveMember = { memberId -> onRemoveGroupMember(group.coordinatorId, memberId) },
                 )
+            }
+        }
+
+        // Sonos-Wecker
+        item {
+            SectionHeader(title = "Sonos-Wecker")
+        }
+        item {
+            val activeAlarmCount = state.alarms.count { it.enabled }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Alarm,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Wecker auf der Sonos-Box",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (state.alarms.isNotEmpty()) {
+                                "$activeAlarmCount von ${state.alarms.size} Weckern aktiv"
+                            } else {
+                                "Wecker direkt auf deinen Sonos-Boxen verwalten."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = { onOpenAlarms?.invoke() },
+                        enabled = onOpenAlarms != null,
+                    ) {
+                        Text("Wecker verwalten")
+                    }
+                }
             }
         }
 
@@ -234,6 +363,75 @@ fun DevicesSettingsScreen(
                     onUpdateSound = onUpdateSound,
                     modifier = Modifier.padding(16.dp),
                 )
+            }
+        }
+
+        // Geräte-Einstellungen (für aktiven Raum)
+        state.activeDevice?.let { activeDevice ->
+            item {
+                SectionHeader(title = "Geräte-Einstellungen (${activeDevice.name})")
+            }
+            item {
+                DeviceHardwareAndLimitCard(
+                    activeDevice = activeDevice,
+                    hardwareSettings = state.hardwareSettings,
+                    currentLimit = state.volumeLimits[activeDevice.id],
+                    onSetLedState = onSetLedState,
+                    onSetButtonLockState = onSetButtonLockState,
+                    onSetVolumeLimit = onSetVolumeLimit,
+                )
+            }
+        }
+
+        // Eingangsquellen (Line-In)
+        if (state.audioInputs.isNotEmpty()) {
+            item {
+                SectionHeader(title = "Eingangsquellen (Line-In)")
+            }
+            items(state.audioInputs, key = { "${it.deviceId}_${it.streamUri}" }) { input ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Input,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = input.inputName.ifBlank { "Line-In" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = input.roomName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { onPlayAudioInput?.invoke(input) },
+                            enabled = onPlayAudioInput != null,
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Abspielen")
+                        }
+                    }
+                }
             }
         }
 
@@ -304,6 +502,131 @@ fun DevicesSettingsScreen(
                         Switch(
                             checked = state.preferences.dynamicColor,
                             onCheckedChange = onSetDynamicColor,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Android-Extras & Datensicherung
+        item {
+            SectionHeader(title = "Android-Extras & Datensicherung")
+        }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Bei Anruf pausieren", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Pausiert laufende Sonos-Boxen automatisch bei eingehenden oder aktiven Anrufen",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.preferences.autoPauseOnCall,
+                            enabled = onRequestAutoPauseOnCall != null,
+                            onCheckedChange = { checked -> onRequestAutoPauseOnCall?.invoke(checked) },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Nach Anruf fortsetzen", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "Setzt zuvor pausierte Lautsprecher nach Gesprächsende automatisch fort",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.preferences.resumeAfterCall,
+                            enabled = state.preferences.autoPauseOnCall && onSetResumeAfterCall != null,
+                            onCheckedChange = { checked -> onSetResumeAfterCall?.invoke(checked) },
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    OutlinedButton(
+                        onClick = { onOpenNfcWrite?.invoke() },
+                        enabled = onOpenNfcWrite != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Nfc,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("NFC-Tag beschreiben")
+                    }
+
+                    HorizontalDivider()
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onRequestExportBackup?.invoke() },
+                            enabled = !state.backupBusy && onRequestExportBackup != null,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Backup exportieren (JSON)")
+                        }
+                        OutlinedButton(
+                            onClick = { onRequestImportBackup?.invoke() },
+                            enabled = !state.backupBusy && onRequestImportBackup != null,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Upload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Backup importieren (JSON)")
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .padding(top = 2.dp),
+                        )
+                        Text(
+                            text = "Amazon-Music-Anmeldedaten werden aus Sicherheitsgründen niemals im Backup exportiert.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -617,4 +940,133 @@ private fun CreateGroupDialog(
             }
         },
     )
+}
+
+@Composable
+private fun DeviceHardwareAndLimitCard(
+    activeDevice: DeviceInfo,
+    hardwareSettings: DeviceHardwareSettings?,
+    currentLimit: Int?,
+    onSetLedState: ((Boolean) -> Unit)?,
+    onSetButtonLockState: ((Boolean) -> Unit)?,
+    onSetVolumeLimit: ((String, Int?) -> Unit)?,
+) {
+    val supportsLed = hardwareSettings?.supportsLed == true
+    val supportsButtonLock = hardwareSettings?.supportsButtonLock == true
+    var sliderLimit by remember(activeDevice.id, currentLimit) {
+        mutableIntStateOf((currentLimit ?: 70).coerceIn(10, 100))
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (supportsLed) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Status-LED", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Weiße Statusleuchte am Lautsprecher ein- oder ausschalten",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = hardwareSettings?.ledOn == true,
+                        enabled = onSetLedState != null,
+                        onCheckedChange = { checked -> onSetLedState?.invoke(checked) },
+                    )
+                }
+            }
+
+            if (supportsButtonLock) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Touch-Tastensperre", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "Sperrt die Tasten direkt am Lautsprecher gegen versehentliche Bedienung",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = hardwareSettings?.buttonLockOn == true,
+                        enabled = onSetButtonLockState != null,
+                        onCheckedChange = { checked -> onSetButtonLockState?.invoke(checked) },
+                    )
+                }
+            }
+
+            if (supportsLed || supportsButtonLock) {
+                HorizontalDivider()
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Lautstärke-Limit", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = if (currentLimit != null) "Max. $sliderLimit%" else "Kein Limit",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (currentLimit != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Limit aktivieren",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Switch(
+                        checked = currentLimit != null,
+                        enabled = onSetVolumeLimit != null,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                onSetVolumeLimit?.invoke(activeDevice.id, sliderLimit)
+                            } else {
+                                onSetVolumeLimit?.invoke(activeDevice.id, null)
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (currentLimit != null) {
+                Slider(
+                    value = sliderLimit.toFloat(),
+                    onValueChange = { value ->
+                        sliderLimit = value.roundToInt().coerceIn(10, 100)
+                    },
+                    onValueChangeFinished = {
+                        onSetVolumeLimit?.invoke(activeDevice.id, sliderLimit)
+                    },
+                    valueRange = 10f..100f,
+                    enabled = onSetVolumeLimit != null,
+                )
+            }
+        }
+    }
 }

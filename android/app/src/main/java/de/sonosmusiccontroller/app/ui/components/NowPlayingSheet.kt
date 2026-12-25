@@ -2,6 +2,7 @@ package de.sonosmusiccontroller.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +18,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Pause
@@ -31,19 +39,25 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -59,9 +73,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.sonosmusiccontroller.app.data.model.DeviceInfo
 import de.sonosmusiccontroller.app.data.model.DeviceStatus
 import de.sonosmusiccontroller.app.ui.format.Formatters
 
@@ -82,11 +98,19 @@ fun NowPlayingSheet(
     onVolumeChange: (Int) -> Unit,
     onToggleMute: () -> Unit,
     onOpenSoundSettings: () -> Unit,
+    devices: List<DeviceInfo> = emptyList(),
+    onSelectDevice: ((String) -> Unit)? = null,
+    isFavorited: Boolean = false,
+    onSaveFavorite: (() -> Unit)? = null,
+    onOpenQueue: (() -> Unit)? = null,
+    onSetSleepTimerEndOfTrack: (() -> Unit)? = null,
+    onRampVolumeDown: (() -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val track = status.currentTrack
     val duration = (track?.durationSeconds ?: 0).coerceAtLeast(0)
     val canSeek = track?.canSeek == true && duration > 0
+    val hasTrack = track != null && track.title.isNotBlank()
 
     var isSeeking by remember { mutableStateOf(false) }
     var seekPos by remember {
@@ -96,6 +120,8 @@ fun NowPlayingSheet(
         seekPos = (track?.positionSeconds ?: 0).coerceIn(0, duration.coerceAtLeast(1)).toFloat()
     }
     var sleepMenuExpanded by remember { mutableStateOf(false) }
+    var customSleepDialogOpen by remember { mutableStateOf(false) }
+    var roomMenuExpanded by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -120,11 +146,71 @@ fun NowPlayingSheet(
                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Schließen")
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = status.roomName.ifBlank { "Sonos" },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    if (devices.size >= 2 && onSelectDevice != null) {
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { roomMenuExpanded = true }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = status.roomName.ifBlank { "Sonos" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.width(2.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Raum wechseln",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = roomMenuExpanded,
+                                onDismissRequest = { roomMenuExpanded = false },
+                            ) {
+                                devices.forEach { device ->
+                                    val isCurrent = device.id == status.deviceId
+                                    val label = device.name.ifBlank { device.ipAddress } +
+                                        if (!device.online) " (Offline)" else ""
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = label,
+                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                            )
+                                        },
+                                        leadingIcon = if (isCurrent) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            roomMenuExpanded = false
+                                            onSelectDevice(device.id)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = status.roomName.ifBlank { "Sonos" },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     ClickableBadge(text = Formatters.sourceLabel(track?.source))
                 }
                 IconButton(onClick = onOpenSoundSettings, modifier = Modifier.size(48.dp)) {
@@ -173,7 +259,56 @@ fun NowPlayingSheet(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(Modifier.height(18.dp))
+            if (onSaveFavorite != null || onOpenQueue != null || onRampVolumeDown != null) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onSaveFavorite != null) {
+                        IconButton(
+                            onClick = onSaveFavorite,
+                            enabled = hasTrack,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isFavorited) "Als Favorit gespeichert" else "Als Favorit speichern",
+                                tint = if (isFavorited && hasTrack) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    LocalContentColor.current
+                                },
+                            )
+                        }
+                    }
+                    if (onOpenQueue != null) {
+                        IconButton(
+                            onClick = onOpenQueue,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                contentDescription = "Warteschlange öffnen",
+                            )
+                        }
+                    }
+                    if (onRampVolumeDown != null) {
+                        IconButton(
+                            onClick = onRampVolumeDown,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeDown,
+                                contentDescription = "Sanft leiser",
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
 
             if (duration > 0 || canSeek) {
                 Slider(
@@ -378,6 +513,22 @@ fun NowPlayingSheet(
                                 },
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Nach diesem Titel") },
+                            enabled = duration > 0 && onSetSleepTimerEndOfTrack != null,
+                            onClick = {
+                                sleepMenuExpanded = false
+                                onSetSleepTimerEndOfTrack?.invoke()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Eigene Dauer …") },
+                            onClick = {
+                                sleepMenuExpanded = false
+                                customSleepDialogOpen = true
+                            },
+                        )
                     }
                 }
             }
@@ -385,6 +536,92 @@ fun NowPlayingSheet(
             Spacer(Modifier.height(12.dp))
         }
     }
+
+    if (customSleepDialogOpen) {
+        val initialMinutes = ((status.sleepTimerSeconds ?: 0) / 60).takeIf { it in 1..480 } ?: 30
+        CustomSleepTimerDialog(
+            initialMinutes = initialMinutes,
+            onDismiss = { customSleepDialogOpen = false },
+            onConfirm = { minutes ->
+                customSleepDialogOpen = false
+                onSetSleepTimer(minutes * 60)
+            },
+        )
+    }
+}
+
+@Composable
+private fun CustomSleepTimerDialog(
+    initialMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var minutesText by remember(initialMinutes) { mutableStateOf(initialMinutes.toString()) }
+    val parsedMinutes = minutesText.trim().toIntOrNull()
+    val isValid = parsedMinutes != null && parsedMinutes in 1..480
+
+    fun adjustMinutes(delta: Int) {
+        val base = parsedMinutes ?: initialMinutes
+        minutesText = (base + delta).coerceIn(1, 480).toString()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Eigener Sleep-Timer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = minutesText,
+                    onValueChange = { input ->
+                        if (input.length <= 3 && input.all { it.isDigit() }) {
+                            minutesText = input
+                        }
+                    },
+                    label = { Text("Dauer in Minuten (1–480)") },
+                    singleLine = true,
+                    isError = minutesText.isNotEmpty() && !isValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { adjustMinutes(-5) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("-5")
+                    }
+                    OutlinedButton(
+                        onClick = { adjustMinutes(5) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("+5")
+                    }
+                    OutlinedButton(
+                        onClick = { adjustMinutes(15) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("+15")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsedMinutes?.let(onConfirm) },
+                enabled = isValid,
+            ) {
+                Text("Übernehmen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Abbrechen")
+            }
+        },
+    )
 }
 
 @Composable

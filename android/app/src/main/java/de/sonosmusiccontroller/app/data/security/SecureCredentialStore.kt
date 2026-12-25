@@ -29,6 +29,8 @@ data class AppPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val amazonBannerDismissed: Boolean = false,
+    val autoPauseOnCall: Boolean = false,
+    val resumeAfterCall: Boolean = true,
 )
 
 /**
@@ -65,6 +67,16 @@ class SecureCredentialStore(
     fun updateAmazonBannerDismissed(dismissed: Boolean) {
         prefs.edit().putBoolean(KEY_AMAZON_BANNER_DISMISSED, dismissed).apply()
         _preferences.value = _preferences.value.copy(amazonBannerDismissed = dismissed)
+    }
+
+    fun updateAutoPauseOnCall(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PAUSE_ON_CALL, enabled).apply()
+        _preferences.value = _preferences.value.copy(autoPauseOnCall = enabled)
+    }
+
+    fun updateResumeAfterCall(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_RESUME_AFTER_CALL, enabled).apply()
+        _preferences.value = _preferences.value.copy(resumeAfterCall = enabled)
     }
 
     override fun loadTokens(): AmazonTokenPair? {
@@ -112,11 +124,15 @@ class SecureCredentialStore(
             ?: ThemeMode.SYSTEM
         val dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
         val amazonBannerDismissed = prefs.getBoolean(KEY_AMAZON_BANNER_DISMISSED, false)
+        val autoPauseOnCall = prefs.getBoolean(KEY_AUTO_PAUSE_ON_CALL, false)
+        val resumeAfterCall = prefs.getBoolean(KEY_RESUME_AFTER_CALL, true)
         return AppPreferences(
             selectedDeviceId = selectedDeviceId,
             themeMode = themeMode,
             dynamicColor = dynamicColor,
             amazonBannerDismissed = amazonBannerDismissed,
+            autoPauseOnCall = autoPauseOnCall,
+            resumeAfterCall = resumeAfterCall,
         )
     }
 
@@ -177,5 +193,7 @@ class SecureCredentialStore(
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
         private const val KEY_AMAZON_BANNER_DISMISSED = "amazon_banner_dismissed"
+        private const val KEY_AUTO_PAUSE_ON_CALL = "auto_pause_on_call"
+        private const val KEY_RESUME_AFTER_CALL = "resume_after_call"
     }
 }

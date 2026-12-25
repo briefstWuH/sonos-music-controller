@@ -8,13 +8,17 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import de.sonosmusiccontroller.app.data.api.NetworkClientFactory
 import de.sonosmusiccontroller.app.data.direct.AmazonSmapiClient
+import de.sonosmusiccontroller.app.data.direct.AppBackupManager
 import de.sonosmusiccontroller.app.data.direct.DirectLocalStore
+import de.sonosmusiccontroller.app.data.direct.RadioBrowserClient
 import de.sonosmusiccontroller.app.data.direct.SonosSoapClient
 import de.sonosmusiccontroller.app.data.direct.SsdpDiscovery
 import de.sonosmusiccontroller.app.data.repository.SonosRepository
 import de.sonosmusiccontroller.app.data.security.SecureCredentialStore
-import de.sonosmusiccontroller.app.system.SonosAppWidgetProvider
+import de.sonosmusiccontroller.app.system.CallStateMonitor
 import de.sonosmusiccontroller.app.system.SonosQuickSettingsTileService
+import de.sonosmusiccontroller.app.system.SonosRoomsWidgetProvider
+import de.sonosmusiccontroller.app.system.WidgetRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +31,12 @@ class SonosApp : Application(), ImageLoaderFactory {
     lateinit var credentialStore: SecureCredentialStore
         private set
     lateinit var okHttpClient: OkHttpClient
+        private set
+    lateinit var radioBrowserClient: RadioBrowserClient
+        private set
+    lateinit var backupManager: AppBackupManager
+        private set
+    lateinit var callStateMonitor: CallStateMonitor
         private set
     lateinit var repository: SonosRepository
         private set
@@ -42,6 +52,8 @@ class SonosApp : Application(), ImageLoaderFactory {
         val ssdpDiscovery = SsdpDiscovery(this)
         val amazonClient = AmazonSmapiClient(okHttpClient, soapClient, credentialStore)
         val localStore = DirectLocalStore(this)
+        radioBrowserClient = RadioBrowserClient(okHttpClient)
+        backupManager = AppBackupManager()
         repository = SonosRepository(
             okHttpClient = okHttpClient,
             soapClient = soapClient,
@@ -49,6 +61,22 @@ class SonosApp : Application(), ImageLoaderFactory {
             amazonClient = amazonClient,
             localStore = localStore,
             credentialStore = credentialStore,
+            radioBrowserClient = radioBrowserClient,
+            backupManager = backupManager,
+        )
+        callStateMonitor = CallStateMonitor(
+            context = this,
+            onPausePlaying = {
+                appScope.launch(Dispatchers.IO) {
+                    val paused = repository.pausePlayingSpeakersForCall()
+                    callStateMonitor.recordPausedDevices(paused)
+                }
+            },
+            onResume = { ids ->
+                appScope.launch(Dispatchers.IO) {
+                    repository.resumeSpeakersAfterCall(ids)
+                }
+            },
         )
         appImageLoader = NetworkClientFactory.createImageLoader(this, okHttpClient)
 
@@ -56,8 +84,27 @@ class SonosApp : Application(), ImageLoaderFactory {
 
         appScope.launch {
             repository.activeStatus.collectLatest { status ->
-                SonosAppWidgetProvider.updateAll(this@SonosApp, status)
+                WidgetRuntime.updateStatusWidgets(this@SonosApp, status)
+                SonosRoomsWidgetProvider.updateAll(
+                    this@SonosApp,
+                    repository.devices.value,
+                    repository.currentDeviceId(),
+                )
                 SonosQuickSettingsTileService.requestUpdate(this@SonosApp)
+            }
+        }
+        appScope.launch {
+            repository.devices.collectLatest { devices ->
+                SonosRoomsWidgetProvider.updateAll(
+                    this@SonosApp,
+                    devices,
+                    repository.currentDeviceId(),
+                )
+            }
+        }
+        appScope.launch {
+            repository.preferences.collectLatest { prefs ->
+                callStateMonitor.updateConfig(prefs.autoPauseOnCall, prefs.resumeAfterCall)
             }
         }
     }

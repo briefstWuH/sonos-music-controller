@@ -1,5 +1,6 @@
 package de.sonosmusiccontroller.app.data.direct
 
+import de.sonosmusiccontroller.app.data.model.SonosAlarm
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
@@ -389,6 +390,103 @@ object SonosXmlUtils {
             append("""<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>""")
             append("""<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc>""")
             append("""</item></DIDL-Lite>""")
+        }
+    }
+
+    fun buildSonosPlaylistDidlMetadata(objectId: String, title: String): String {
+        val safeId = xmlEscape(objectId)
+        val safeTitle = xmlEscape(title)
+        return buildString {
+            append("""<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" """)
+            append("""xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" """)
+            append("""xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" """)
+            append("""xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">""")
+            append("""<container id="$safeId" parentID="SQ:" restricted="true">""")
+            append("""<dc:title>$safeTitle</dc:title>""")
+            append("""<upnp:class>object.container.playlistContainer</upnp:class>""")
+            append("""</container></DIDL-Lite>""")
+        }
+    }
+
+    fun buildTrackDidlMetadata(
+        title: String,
+        artist: String = "",
+        album: String = "",
+        albumArtUrl: String? = null,
+    ): String {
+        val safeTitle = xmlEscape(title)
+        return buildString {
+            append("""<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" """)
+            append("""xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" """)
+            append("""xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" """)
+            append("""xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">""")
+            append("""<item id="-1" parentID="-1" restricted="true">""")
+            append("""<dc:title>$safeTitle</dc:title>""")
+            if (artist.isNotBlank()) {
+                append("""<dc:creator>${xmlEscape(artist)}</dc:creator>""")
+            }
+            if (album.isNotBlank()) {
+                append("""<upnp:album>${xmlEscape(album)}</upnp:album>""")
+            }
+            if (!albumArtUrl.isNullOrBlank()) {
+                append("""<upnp:albumArtURI>${xmlEscape(albumArtUrl)}</upnp:albumArtURI>""")
+            }
+            append("""<upnp:class>object.item.audioItem.musicTrack</upnp:class>""")
+            append("""</item></DIDL-Lite>""")
+        }
+    }
+
+    fun buildLocalContainerDidlMetadata(objectId: String, parentId: String, title: String): String {
+        val safeId = xmlEscape(objectId)
+        val safeParent = xmlEscape(parentId)
+        val safeTitle = xmlEscape(title)
+        return buildString {
+            append("""<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" """)
+            append("""xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" """)
+            append("""xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" """)
+            append("""xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">""")
+            append("""<container id="$safeId" parentID="$safeParent" restricted="true">""")
+            append("""<dc:title>$safeTitle</dc:title>""")
+            append("""<upnp:class>object.container</upnp:class>""")
+            append("""</container></DIDL-Lite>""")
+        }
+    }
+
+    private fun readAlarmField(el: Element, vararg names: String): String? {
+        for (name in names) {
+            val attr = el.getAttribute(name)
+            if (attr.isNotBlank()) return attr.trim()
+            val child = childText(el, name)
+            if (!child.isNullOrBlank()) return child
+        }
+        return null
+    }
+
+    fun parseAlarmList(xml: String): List<SonosAlarm> {
+        if (xml.isBlank()) return emptyList()
+        val doc = runCatching { parseXml(xml) }.getOrNull() ?: return emptyList()
+        val root = doc.documentElement ?: return emptyList()
+        val alarmElements = if (localNameOf(root) == "Alarm") {
+            listOf(root)
+        } else {
+            findAllDescendants(root, "Alarm")
+        }
+        return alarmElements.map { el ->
+            val enabledRaw = readAlarmField(el, "Enabled")
+            val includeLinkedRaw = readAlarmField(el, "IncludeLinkedZones")
+            SonosAlarm(
+                id = readAlarmField(el, "ID", "id").orEmpty(),
+                startLocalTime = readAlarmField(el, "StartTime", "StartLocalTime") ?: "07:00:00",
+                duration = readAlarmField(el, "Duration") ?: "01:00:00",
+                recurrence = readAlarmField(el, "Recurrence") ?: "DAILY",
+                enabled = enabledRaw == "1" || enabledRaw.equals("true", ignoreCase = true),
+                roomUuid = readAlarmField(el, "RoomUUID").orEmpty(),
+                programUri = readAlarmField(el, "ProgramURI") ?: "x-rincon-buzzer:0",
+                programMetaData = readAlarmField(el, "ProgramMetaData").orEmpty(),
+                playMode = readAlarmField(el, "PlayMode") ?: "NORMAL",
+                volume = (readAlarmField(el, "Volume")?.toIntOrNull() ?: 25).coerceIn(0, 100),
+                includeLinkedZones = includeLinkedRaw == "1" || includeLinkedRaw.equals("true", ignoreCase = true),
+            )
         }
     }
 

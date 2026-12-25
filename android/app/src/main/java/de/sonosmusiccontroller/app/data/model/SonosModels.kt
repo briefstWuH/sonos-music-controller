@@ -267,3 +267,132 @@ data class PlayResult(
     val message: String = "",
     val status: DeviceStatus? = null,
 )
+
+@Serializable
+data class SonosPlaylist(
+    val id: String,
+    val title: String,
+    val uri: String,
+    @SerialName("album_art_url") val albumArtUrl: String? = null,
+    @SerialName("track_count") val trackCount: Int? = null,
+)
+
+@Serializable
+data class SonosAlarm(
+    val id: String = "",
+    @SerialName("start_local_time") val startLocalTime: String = "07:00:00",
+    val duration: String = "01:00:00",
+    val recurrence: String = "DAILY",
+    val enabled: Boolean = true,
+    @SerialName("room_uuid") val roomUuid: String = "",
+    @SerialName("program_uri") val programUri: String = "x-rincon-buzzer:0",
+    @SerialName("program_meta_data") val programMetaData: String = "",
+    @SerialName("play_mode") val playMode: String = "NORMAL",
+    val volume: Int = 25,
+    @SerialName("include_linked_zones") val includeLinkedZones: Boolean = false,
+)
+
+@Serializable
+data class DeviceHardwareSettings(
+    @SerialName("device_id") val deviceId: String = "",
+    @SerialName("led_on") val ledOn: Boolean? = null,
+    @SerialName("button_lock_on") val buttonLockOn: Boolean? = null,
+    @SerialName("supports_led") val supportsLed: Boolean = false,
+    @SerialName("supports_button_lock") val supportsButtonLock: Boolean = false,
+) {
+    val supportsAny: Boolean
+        get() = supportsLed || supportsButtonLock
+}
+
+@Serializable
+data class SonosScene(
+    val id: String,
+    val name: String,
+    @SerialName("icon_name") val iconName: String = "music",
+    @SerialName("target_device_ids") val targetDeviceIds: List<String> = emptyList(),
+    @SerialName("group_targets") val groupTargets: Boolean = false,
+    @SerialName("volume_by_device_id") val volumeByDeviceId: Map<String, Int> = emptyMap(),
+    @SerialName("default_volume") val defaultVolume: Int? = null,
+    @SerialName("source_kind") val sourceKind: String = "keep",
+    @SerialName("source_id") val sourceId: String? = null,
+    @SerialName("source_title") val sourceTitle: String? = null,
+    @SerialName("source_uri") val sourceUri: String? = null,
+    @SerialName("sleep_timer_minutes") val sleepTimerMinutes: Int? = null,
+    @SerialName("led_state") val ledState: Boolean? = null,
+)
+
+@Serializable
+data class RadioBrowserStation(
+    @SerialName("station_uuid") val stationUuid: String,
+    val name: String,
+    @SerialName("stream_url") val streamUrl: String,
+    val favicon: String? = null,
+    @SerialName("country_code") val countryCode: String? = null,
+    val tags: String? = null,
+    val codec: String? = null,
+    val bitrate: Int = 0,
+    val votes: Int = 0,
+)
+
+@Serializable
+data class LocalLibraryItem(
+    val id: String,
+    @SerialName("parent_id") val parentId: String = "",
+    val title: String,
+    val subtitle: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    @SerialName("album_art_url") val albumArtUrl: String? = null,
+    val uri: String? = null,
+    @SerialName("is_container") val isContainer: Boolean = false,
+    @SerialName("duration_seconds") val durationSeconds: Int = 0,
+)
+
+@Serializable
+data class LocalLibraryResponse(
+    @SerialName("object_id") val objectId: String = "A:",
+    val total: Int = 0,
+    val items: List<LocalLibraryItem> = emptyList(),
+)
+
+@Serializable
+data class AudioInputInfo(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("room_name") val roomName: String,
+    @SerialName("input_name") val inputName: String,
+    val icon: String = "",
+    @SerialName("stream_uri") val streamUri: String,
+)
+
+@Serializable
+data class AppBackupPayload(
+    @SerialName("backup_version") val backupVersion: Int = 1,
+    @SerialName("exported_at") val exportedAt: String = "",
+    @SerialName("configured_speakers") val configuredSpeakers: List<ConfiguredSpeaker> = emptyList(),
+    @SerialName("custom_favorites") val customFavorites: List<FavoriteItem> = emptyList(),
+    @SerialName("radio_stations") val radioStations: List<RadioStation> = emptyList(),
+    @SerialName("saved_playlists") val savedPlaylists: List<SavedPlaylist> = emptyList(),
+    val scenes: List<SonosScene> = emptyList(),
+    @SerialName("search_history") val searchHistory: List<String> = emptyList(),
+    @SerialName("volume_limits") val volumeLimits: Map<String, Int> = emptyMap(),
+    @SerialName("theme_mode") val themeMode: String = "SYSTEM",
+    @SerialName("dynamic_color") val dynamicColor: Boolean = true,
+)
+
+@Serializable
+data class BackupImportSummary(
+    val speakers: Int = 0,
+    val favorites: Int = 0,
+    val radioStations: Int = 0,
+    val playlists: Int = 0,
+    val scenes: Int = 0,
+)
+
+@Serializable
+data class NfcTagAction(
+    val action: String,
+    @SerialName("target_id") val targetId: String? = null,
+    @SerialName("target_source") val targetSource: String? = null,
+    @SerialName("device_id") val deviceId: String? = null,
+    val label: String = "",
+)

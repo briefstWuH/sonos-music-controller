@@ -4,8 +4,10 @@ import de.sonosmusiccontroller.app.data.api.ApiErrorMapper
 import de.sonosmusiccontroller.app.data.api.SonosApiException
 import de.sonosmusiccontroller.app.data.api.UrlUtils
 import de.sonosmusiccontroller.app.data.direct.AmazonSmapiClient
+import de.sonosmusiccontroller.app.data.direct.AppBackupManager
 import de.sonosmusiccontroller.app.data.direct.DirectLocalStore
 import de.sonosmusiccontroller.app.data.direct.DirectPollingManager
+import de.sonosmusiccontroller.app.data.direct.RadioBrowserClient
 import de.sonosmusiccontroller.app.data.direct.SonosSoapClient
 import de.sonosmusiccontroller.app.data.direct.SonosXmlUtils
 import de.sonosmusiccontroller.app.data.direct.SpeakerDescription
@@ -13,20 +15,30 @@ import de.sonosmusiccontroller.app.data.direct.SsdpDiscovery
 import de.sonosmusiccontroller.app.data.direct.ZoneGroupInfo
 import de.sonosmusiccontroller.app.data.model.AmazonAuthBeginResponse
 import de.sonosmusiccontroller.app.data.model.AmazonAuthStatus
+import de.sonosmusiccontroller.app.data.model.AudioInputInfo
+import de.sonosmusiccontroller.app.data.model.BackupImportSummary
 import de.sonosmusiccontroller.app.data.model.ConfiguredSpeaker
+import de.sonosmusiccontroller.app.data.model.DeviceHardwareSettings
 import de.sonosmusiccontroller.app.data.model.DeviceInfo
 import de.sonosmusiccontroller.app.data.model.DeviceListResponse
 import de.sonosmusiccontroller.app.data.model.DeviceStatus
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
 import de.sonosmusiccontroller.app.data.model.ImportSonosRadioResponse
+import de.sonosmusiccontroller.app.data.model.LocalLibraryItem
+import de.sonosmusiccontroller.app.data.model.LocalLibraryResponse
 import de.sonosmusiccontroller.app.data.model.MusicItem
 import de.sonosmusiccontroller.app.data.model.MusicListResponse
 import de.sonosmusiccontroller.app.data.model.PlayResult
 import de.sonosmusiccontroller.app.data.model.QueueItem
 import de.sonosmusiccontroller.app.data.model.QueueResponse
+import de.sonosmusiccontroller.app.data.model.RadioBrowserStation
 import de.sonosmusiccontroller.app.data.model.RadioStation
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
 import de.sonosmusiccontroller.app.data.model.SaveQueueResponse
+import de.sonosmusiccontroller.app.data.model.SavedPlaylist
+import de.sonosmusiccontroller.app.data.model.SonosAlarm
+import de.sonosmusiccontroller.app.data.model.SonosPlaylist
+import de.sonosmusiccontroller.app.data.model.SonosScene
 import de.sonosmusiccontroller.app.data.model.SoundSettings
 import de.sonosmusiccontroller.app.data.model.SpeakerGroup
 import de.sonosmusiccontroller.app.data.model.UpdateSoundRequest
@@ -46,6 +58,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -60,6 +73,8 @@ class SonosRepository(
     private val amazonClient: AmazonSmapiClient,
     private val localStore: DirectLocalStore,
     private val credentialStore: SecureCredentialStore,
+    private val radioBrowserClient: RadioBrowserClient = RadioBrowserClient(okHttpClient),
+    private val backupManager: AppBackupManager = AppBackupManager(),
 ) {
     val preferences: StateFlow<AppPreferences> = credentialStore.preferences
 
@@ -74,6 +89,9 @@ class SonosRepository(
 
     private val _configuredSpeakers = MutableStateFlow(localStore.getConfiguredSpeakers())
     val configuredSpeakers: StateFlow<List<ConfiguredSpeaker>> = _configuredSpeakers.asStateFlow()
+
+    private val _volumeLimits = MutableStateFlow(localStore.getVolumeLimits())
+    val volumeLimits: StateFlow<Map<String, Int>> = _volumeLimits.asStateFlow()
 
     private val _pollingActive = MutableStateFlow(false)
     val pollingActive: StateFlow<Boolean> = _pollingActive.asStateFlow()
@@ -506,7 +524,8 @@ class SonosRepository(
 
     suspend fun setVolume(deviceId: String, volume: Int): Result<DeviceStatus> = runDirect {
         val speakerIp = resolveSpeakerIp(deviceId)
-        soapClient.setVolume(speakerIp, volume)
+        val clamped = clampVolumeToLimit(volume, effectiveVolumeLimit(deviceId))
+        soapClient.setVolume(speakerIp, clamped)
         poller.requestImmediateRefresh()
         fetchStatusNow(deviceId)
     }
@@ -514,7 +533,8 @@ class SonosRepository(
     suspend fun stepVolume(deviceId: String, delta: Int): Result<DeviceStatus> = runDirect {
         val speakerIp = resolveSpeakerIp(deviceId)
         val current = soapClient.getVolume(speakerIp)
-        val target = (current + delta.coerceIn(-20, 20)).coerceIn(0, 100)
+        val rawTarget = (current + delta.coerceIn(-20, 20)).coerceIn(0, 100)
+        val target = clampVolumeToLimit(rawTarget, effectiveVolumeLimit(deviceId))
         soapClient.setVolume(speakerIp, target)
         poller.requestImmediateRefresh()
         fetchStatusNow(deviceId)
@@ -1046,9 +1066,764 @@ class SonosRepository(
         )
     }
 
+    // Phase 1: Sonos & Local Playlists, Search History, Household Actions, Current-Track Favorite
+    suspend fun getSonosPlaylists(): Result<List<SonosPlaylist>> = runDirect {
+        val ip = firstReachableSpeakerIp() ?: return@runDirect emptyList()
+        soapClient.getSonosPlaylists(ip)
+    }
+
+    suspend fun getSonosPlaylistTracks(
+        objectId: String,
+        start: Int = 0,
+        count: Int = 100,
+    ): Result<QueueResponse> = runDirect {
+        val ip = firstReachableSpeakerIp()
+            ?: throw SonosApiException("DEVICE_UNREACHABLE", "Kein Sonos-Lautsprecher erreichbar.", 503)
+        soapClient.getSonosPlaylistTracks(ip, objectId, start, count)
+    }
+
+    suspend fun deleteSonosPlaylist(objectId: String): Result<Unit> = runDirect {
+        val ip = firstReachableSpeakerIp()
+            ?: throw SonosApiException("DEVICE_UNREACHABLE", "Kein Sonos-Lautsprecher erreichbar.", 503)
+        soapClient.deleteSonosPlaylist(ip, objectId)
+    }
+
+    suspend fun playSonosPlaylist(
+        deviceId: String,
+        playlist: SonosPlaylist,
+        action: String = "play_now",
+        shuffle: Boolean = false,
+    ): Result<PlayResult> = runDirect {
+        val coordIp = resolveCoordinatorIp(deviceId)
+        val metadata = SonosXmlUtils.buildSonosPlaylistDidlMetadata(playlist.id, playlist.title)
+        when (action) {
+            "play_next" -> {
+                soapClient.addUriToQueue(coordIp, playlist.uri, metadata, enqueueAsNext = true)
+            }
+            "add_to_queue" -> {
+                soapClient.addUriToQueue(coordIp, playlist.uri, metadata, enqueueAsNext = false)
+            }
+            else -> {
+                val coordId = resolveDevice(deviceId)?.coordinatorId?.ifBlank { deviceId } ?: deviceId
+                val currentRepeat = runCatching { soapClient.getCurrentPlayMode(coordIp).second }
+                    .getOrDefault(_activeStatus.value?.repeat ?: "OFF")
+                soapClient.setPlayMode(coordIp, shuffle = false, repeat = currentRepeat)
+                soapClient.clearQueue(coordIp)
+                soapClient.addUriToQueue(coordIp, playlist.uri, metadata, enqueueAsNext = false)
+                soapClient.setAvTransportUri(coordIp, "x-rincon-queue:$coordId#0", "")
+                if (shuffle) {
+                    soapClient.setPlayMode(coordIp, shuffle = true, repeat = currentRepeat)
+                } else {
+                    soapClient.seekTrack(coordIp, 0)
+                }
+                soapClient.play(coordIp)
+                localStore.recordRecentPlay(
+                    RecentPlayItem(
+                        id = UUID.randomUUID().toString(),
+                        title = playlist.title,
+                        subtitle = "Sonos-Playlist",
+                        kind = "sonos_playlist",
+                        service = "sonos",
+                        itemId = playlist.id,
+                        uri = playlist.uri,
+                        albumArtUrl = playlist.albumArtUrl,
+                        playedAt = Instant.now().toString(),
+                    )
+                )
+            }
+        }
+        poller.requestImmediateRefresh()
+        val status = runCatching { fetchStatusNow(deviceId) }.getOrNull()
+        val msg = when (action) {
+            "play_next" -> "Als Nächstes: ${playlist.title}"
+            "add_to_queue" -> "Zur Warteschlange hinzugefügt: ${playlist.title}"
+            else -> "Spielt: ${playlist.title}"
+        }
+        PlayResult(ok = true, deviceId = deviceId, message = msg, status = status)
+    }
+
+    fun getLocalPlaylists(): List<SavedPlaylist> = localStore.getSavedPlaylists()
+
+    fun deleteLocalPlaylist(playlistId: String) = localStore.deleteSavedPlaylist(playlistId)
+
+    suspend fun playLocalPlaylist(
+        deviceId: String,
+        playlist: SavedPlaylist,
+        action: String = "play_now",
+        shuffle: Boolean = false,
+    ): Result<PlayResult> = runDirect {
+        val playableItems = playlist.items.filter { it.uri.isNotBlank() }
+        if (playableItems.isEmpty()) {
+            throw SonosApiException("NOT_FOUND", "Keine abspielbaren Titel in dieser Playlist gefunden.", 404)
+        }
+        val coordIp = resolveCoordinatorIp(deviceId)
+        when (action) {
+            "play_next" -> {
+                var added = 0
+                for (item in playableItems.asReversed()) {
+                    val meta = SonosXmlUtils.buildTrackDidlMetadata(
+                        title = item.title,
+                        artist = item.artist,
+                        album = item.album,
+                        albumArtUrl = item.albumArtUrl,
+                    )
+                    val ok = try {
+                        soapClient.addUriToQueue(coordIp, item.uri, meta, enqueueAsNext = true)
+                        true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (ok) added++
+                }
+                if (added == 0) {
+                    throw SonosApiException("NOT_FOUND", "Keine abspielbaren Titel in dieser Playlist gefunden.", 404)
+                }
+            }
+            "add_to_queue" -> {
+                var added = 0
+                for (item in playableItems) {
+                    val meta = SonosXmlUtils.buildTrackDidlMetadata(
+                        title = item.title,
+                        artist = item.artist,
+                        album = item.album,
+                        albumArtUrl = item.albumArtUrl,
+                    )
+                    val ok = try {
+                        soapClient.addUriToQueue(coordIp, item.uri, meta, enqueueAsNext = false)
+                        true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (ok) added++
+                }
+                if (added == 0) {
+                    throw SonosApiException("NOT_FOUND", "Keine abspielbaren Titel in dieser Playlist gefunden.", 404)
+                }
+            }
+            else -> {
+                val coordId = resolveDevice(deviceId)?.coordinatorId?.ifBlank { deviceId } ?: deviceId
+                val currentRepeat = runCatching { soapClient.getCurrentPlayMode(coordIp).second }
+                    .getOrDefault(_activeStatus.value?.repeat ?: "OFF")
+                soapClient.setPlayMode(coordIp, shuffle = false, repeat = currentRepeat)
+                soapClient.clearQueue(coordIp)
+                var added = 0
+                for (item in playableItems) {
+                    val meta = SonosXmlUtils.buildTrackDidlMetadata(
+                        title = item.title,
+                        artist = item.artist,
+                        album = item.album,
+                        albumArtUrl = item.albumArtUrl,
+                    )
+                    val ok = try {
+                        soapClient.addUriToQueue(coordIp, item.uri, meta, enqueueAsNext = false)
+                        true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (ok) added++
+                }
+                if (added == 0) {
+                    throw SonosApiException("NOT_FOUND", "Keine abspielbaren Titel in dieser Playlist gefunden.", 404)
+                }
+                soapClient.setAvTransportUri(coordIp, "x-rincon-queue:$coordId#0", "")
+                if (shuffle) {
+                    soapClient.setPlayMode(coordIp, shuffle = true, repeat = currentRepeat)
+                } else {
+                    soapClient.seekTrack(coordIp, 0)
+                }
+                soapClient.play(coordIp)
+                localStore.recordRecentPlay(
+                    RecentPlayItem(
+                        id = UUID.randomUUID().toString(),
+                        title = playlist.title,
+                        subtitle = "Lokale Playlist",
+                        kind = "local_playlist",
+                        service = "local",
+                        itemId = playlist.id,
+                        albumArtUrl = playableItems.firstOrNull()?.albumArtUrl,
+                        playedAt = Instant.now().toString(),
+                    )
+                )
+            }
+        }
+        poller.requestImmediateRefresh()
+        val status = runCatching { fetchStatusNow(deviceId) }.getOrNull()
+        val msg = when (action) {
+            "play_next" -> "Als Nächstes: ${playlist.title}"
+            "add_to_queue" -> "Zur Warteschlange hinzugefügt: ${playlist.title}"
+            else -> "Spielt: ${playlist.title}"
+        }
+        PlayResult(ok = true, deviceId = deviceId, message = msg, status = status)
+    }
+
+    fun getSearchHistory(limit: Int = 15): List<String> = localStore.getSearchHistory(limit)
+
+    fun recordSearchQuery(query: String): List<String> = localStore.recordSearchQuery(query)
+
+    fun removeSearchQuery(query: String): List<String> = localStore.removeSearchQuery(query)
+
+    fun clearSearchHistory() = localStore.clearSearchHistory()
+
+    suspend fun pauseAllSpeakers(): Result<Int> = runDirect {
+        if (_devices.value.isEmpty() && _configuredSpeakers.value.isNotEmpty()) {
+            runCatching { refreshDevicesInternal() }
+        }
+        val coordinatorIps = _devices.value
+            .filter { it.online && it.isCoordinator && it.ipAddress.isNotBlank() }
+            .map { it.ipAddress }
+            .distinct()
+        val pausedCount = coroutineScope {
+            coordinatorIps.map { ip ->
+                async(Dispatchers.IO) {
+                    runCatching { soapClient.pause(ip) }.isSuccess
+                }
+            }.awaitAll().count { it }
+        }
+        poller.requestImmediateRefresh()
+        val activeId = currentDeviceId()
+        if (activeId.isNotBlank()) {
+            runCatching { fetchStatusNow(activeId) }
+        }
+        pausedCount
+    }
+
+    suspend fun startPartyMode(coordinatorId: String): Result<SpeakerGroup> = runDirect {
+        if (_devices.value.isEmpty() && _configuredSpeakers.value.isNotEmpty()) {
+            runCatching { refreshDevicesInternal() }
+        }
+        val coord = resolveDevice(coordinatorId)
+        if (coord != null && !coord.isCoordinator) {
+            soapClient.becomeStandalone(coord.ipAddress)
+        }
+        val otherOnlineIds = _devices.value
+            .filter { it.online && it.id != coordinatorId }
+            .map { it.id }
+            .distinct()
+        createGroup(coordinatorId, otherOnlineIds).getOrThrow()
+    }
+
+    suspend fun ungroupAll(): Result<Unit> = runDirect {
+        if (_devices.value.isEmpty() && _configuredSpeakers.value.isNotEmpty()) {
+            runCatching { refreshDevicesInternal() }
+        }
+        val memberIps = _devices.value
+            .filter { it.online && !it.isCoordinator && it.ipAddress.isNotBlank() }
+            .map { it.ipAddress }
+            .distinct()
+        coroutineScope {
+            memberIps.map { ip ->
+                async(Dispatchers.IO) {
+                    runCatching { soapClient.becomeStandalone(ip) }
+                }
+            }.awaitAll()
+        }
+        refreshDevicesInternal()
+    }
+
+    fun saveCurrentTrackAsFavorite(status: DeviceStatus): FavoriteItem? {
+        val candidate = buildFavoriteFromStatus(status, localStore.getCustomFavorites()) ?: return null
+        return localStore.addCustomFavorite(candidate)
+    }
+
+    // Phase 2: Alarms, Hardware Settings, RampToVolume, Volume Limits, Scenes
+    suspend fun getAlarms(): Result<List<SonosAlarm>> = runDirect {
+        val ip = firstReachableSpeakerIp() ?: return@runDirect emptyList()
+        soapClient.listAlarms(ip)
+    }
+
+    suspend fun createAlarm(alarm: SonosAlarm): Result<List<SonosAlarm>> = runDirect {
+        val ip = firstReachableSpeakerIp()
+            ?: throw SonosApiException("DEVICE_UNREACHABLE", "Kein Sonos-Lautsprecher erreichbar.", 503)
+        soapClient.createAlarm(ip, alarm)
+        soapClient.listAlarms(ip)
+    }
+
+    suspend fun updateAlarm(alarm: SonosAlarm): Result<List<SonosAlarm>> = runDirect {
+        val ip = firstReachableSpeakerIp()
+            ?: throw SonosApiException("DEVICE_UNREACHABLE", "Kein Sonos-Lautsprecher erreichbar.", 503)
+        soapClient.updateAlarm(ip, alarm)
+        soapClient.listAlarms(ip)
+    }
+
+    suspend fun deleteAlarm(alarmId: String): Result<List<SonosAlarm>> = runDirect {
+        val ip = firstReachableSpeakerIp()
+            ?: throw SonosApiException("DEVICE_UNREACHABLE", "Kein Sonos-Lautsprecher erreichbar.", 503)
+        soapClient.destroyAlarm(ip, alarmId)
+        soapClient.listAlarms(ip)
+    }
+
+    suspend fun getHardwareSettings(deviceId: String): Result<DeviceHardwareSettings> = runDirect {
+        val ip = resolveSpeakerIp(deviceId)
+        soapClient.getHardwareSettings(ip, deviceId)
+    }
+
+    suspend fun setLedState(deviceId: String, enabled: Boolean): Result<DeviceHardwareSettings> = runDirect {
+        val ip = resolveSpeakerIp(deviceId)
+        soapClient.setLedState(ip, enabled)
+        soapClient.getHardwareSettings(ip, deviceId)
+    }
+
+    suspend fun setButtonLockState(deviceId: String, locked: Boolean): Result<DeviceHardwareSettings> = runDirect {
+        val ip = resolveSpeakerIp(deviceId)
+        soapClient.setButtonLockState(ip, locked)
+        soapClient.getHardwareSettings(ip, deviceId)
+    }
+
+    suspend fun rampToVolume(
+        deviceId: String,
+        desiredVolume: Int,
+        rampType: String = "SLEEP_TIMER_RAMP_TYPE",
+    ): Result<Unit> = runDirect {
+        val speakerIp = resolveSpeakerIp(deviceId)
+        val clamped = clampVolumeToLimit(desiredVolume, effectiveVolumeLimit(deviceId))
+        soapClient.rampToVolume(speakerIp, clamped, rampType)
+        poller.requestImmediateRefresh()
+    }
+
+    fun getVolumeLimits(): Map<String, Int> = localStore.getVolumeLimits()
+
+    fun getVolumeLimit(deviceId: String): Int? = localStore.getVolumeLimit(deviceId)
+
+    fun setVolumeLimit(deviceId: String, maxVolume: Int?): Map<String, Int> {
+        val updated = localStore.setVolumeLimit(deviceId, maxVolume)
+        _volumeLimits.value = updated
+        return updated
+    }
+
+    private fun effectiveVolumeLimit(deviceId: String): Int? {
+        localStore.getVolumeLimit(deviceId)?.let { return it }
+        val resolvedId = resolveDevice(deviceId)?.id
+        if (resolvedId != null && resolvedId != deviceId) {
+            return localStore.getVolumeLimit(resolvedId)
+        }
+        return null
+    }
+
+    fun getScenes(): List<SonosScene> = localStore.getScenes()
+
+    fun saveScene(scene: SonosScene): List<SonosScene> = localStore.upsertScene(scene)
+
+    fun deleteScene(sceneId: String): List<SonosScene> = localStore.deleteScene(sceneId)
+
+    suspend fun runScene(scene: SonosScene): Result<PlayResult> = runDirect {
+        if (_devices.value.isEmpty() && _configuredSpeakers.value.isNotEmpty()) {
+            runCatching { refreshDevicesInternal() }
+        }
+        val onlineIds = _devices.value.filter { it.online }.map { it.id }.toSet()
+        val targets = scene.targetDeviceIds
+            .map { it.trim() }
+            .filter { it.isNotBlank() && (onlineIds.isEmpty() || it in onlineIds) }
+            .distinct()
+            .ifEmpty { listOf(currentDeviceId()).filter { it.isNotBlank() } }
+        if (targets.isEmpty()) {
+            throw SonosApiException(
+                code = "DEVICE_UNREACHABLE",
+                message = "Kein erreichbarer Sonos-Lautsprecher für die Szene „${scene.name}“ gefunden.",
+                httpStatus = 503,
+            )
+        }
+        val coordId = targets.first()
+
+        if (scene.groupTargets && targets.size >= 2) {
+            val coordDev = resolveDevice(coordId)
+            if (coordDev != null && !coordDev.isCoordinator) {
+                runCatching { soapClient.becomeStandalone(coordDev.ipAddress) }
+            }
+            createGroup(coordId, targets.drop(1)).getOrThrow()
+        }
+
+        for (targetId in targets) {
+            val desiredVol = scene.volumeByDeviceId[targetId] ?: scene.defaultVolume
+            if (desiredVol != null) {
+                runCatching {
+                    val ip = resolveSpeakerIp(targetId)
+                    val clamped = clampVolumeToLimit(desiredVol, effectiveVolumeLimit(targetId))
+                    soapClient.setVolume(ip, clamped)
+                }
+            }
+        }
+
+        scene.ledState?.let { led ->
+            for (targetId in targets) {
+                runCatching {
+                    val ip = resolveSpeakerIp(targetId)
+                    soapClient.setLedState(ip, led)
+                }
+            }
+        }
+
+        when (scene.sourceKind.lowercase(Locale.ROOT)) {
+            "pause" -> {
+                if (scene.groupTargets || targets.size <= 1) {
+                    pause(coordId).getOrThrow()
+                } else {
+                    targets.forEach { targetId -> runCatching { pause(targetId) } }
+                }
+            }
+            "favorite" -> {
+                val customFav = findSceneFavorite(scene, localStore.getCustomFavorites())
+                val matchedFav = customFav
+                    ?: findSceneFavorite(scene, getSonosFavorites().getOrDefault(emptyList()))
+                    ?: throw SonosApiException(
+                        code = "NOT_FOUND",
+                        message = "Der Favorit für die Szene „${scene.name}“ wurde nicht gefunden.",
+                        httpStatus = 404,
+                    )
+                playFavorite(coordId, matchedFav).getOrThrow()
+            }
+            "radio" -> {
+                val stations = localStore.getRadioStations()
+                val matchedStation = stations.firstOrNull { st ->
+                    (!scene.sourceId.isNullOrBlank() && st.id == scene.sourceId) ||
+                        (!scene.sourceUri.isNullOrBlank() && st.streamUrl.equals(scene.sourceUri, ignoreCase = true))
+                }
+                val streamUrl = scene.sourceUri?.trim()?.takeIf { it.isNotBlank() }
+                    ?: matchedStation?.streamUrl
+                    ?: throw SonosApiException(
+                        code = "NOT_FOUND",
+                        message = "Kein Radiosender für die Szene „${scene.name}“ gefunden.",
+                        httpStatus = 404,
+                    )
+                val title = scene.sourceTitle?.trim()?.takeIf { it.isNotBlank() }
+                    ?: matchedStation?.name
+                    ?: scene.name
+                playRadio(coordId, streamUrl, title, matchedStation?.id).getOrThrow()
+            }
+            "sonos_playlist" -> {
+                val sonosPlaylists = getSonosPlaylists().getOrDefault(emptyList())
+                val matched = sonosPlaylists.firstOrNull { pl ->
+                    (!scene.sourceId.isNullOrBlank() && pl.id == scene.sourceId) ||
+                        (!scene.sourceUri.isNullOrBlank() && pl.uri == scene.sourceUri) ||
+                        (!scene.sourceTitle.isNullOrBlank() && pl.title.equals(scene.sourceTitle, ignoreCase = true))
+                } ?: scene.sourceUri?.trim()?.takeIf { it.isNotBlank() }?.let { uri ->
+                    SonosPlaylist(
+                        id = scene.sourceId?.trim().orEmpty(),
+                        title = scene.sourceTitle?.trim()?.takeIf { it.isNotBlank() } ?: scene.name,
+                        uri = uri,
+                    )
+                } ?: throw SonosApiException(
+                    code = "NOT_FOUND",
+                    message = "Die Sonos-Playlist für die Szene „${scene.name}“ wurde nicht gefunden.",
+                    httpStatus = 404,
+                )
+                playSonosPlaylist(coordId, matched).getOrThrow()
+            }
+            "local_playlist" -> {
+                val matched = localStore.getSavedPlaylists().firstOrNull { pl ->
+                    (!scene.sourceId.isNullOrBlank() && pl.id == scene.sourceId) ||
+                        (!scene.sourceTitle.isNullOrBlank() && pl.title.equals(scene.sourceTitle, ignoreCase = true))
+                } ?: throw SonosApiException(
+                    code = "NOT_FOUND",
+                    message = "Die lokale Playlist für die Szene „${scene.name}“ wurde nicht gefunden.",
+                    httpStatus = 404,
+                )
+                playLocalPlaylist(coordId, matched).getOrThrow()
+            }
+            else -> Unit // "keep": Raum/Lautstärke/LED/Timer ohne Quellenwechsel
+        }
+
+        scene.sleepTimerMinutes?.let { minutes ->
+            setSleepTimer(coordId, if (minutes <= 0) null else minutes * 60)
+        }
+
+        poller.requestImmediateRefresh()
+        val status = runCatching { fetchStatusNow(coordId) }.getOrNull()
+        PlayResult(ok = true, deviceId = coordId, message = "Szene aktiviert: ${scene.name}", status = status)
+    }
+
+    private fun findSceneFavorite(scene: SonosScene, favorites: List<FavoriteItem>): FavoriteItem? {
+        if (!scene.sourceId.isNullOrBlank()) {
+            favorites.firstOrNull { it.id == scene.sourceId }?.let { return it }
+        }
+        if (!scene.sourceUri.isNullOrBlank()) {
+            favorites.firstOrNull { it.uri.equals(scene.sourceUri, ignoreCase = true) }?.let { return it }
+        }
+        if (!scene.sourceTitle.isNullOrBlank()) {
+            favorites.firstOrNull { it.title.equals(scene.sourceTitle, ignoreCase = true) }?.let { return it }
+        }
+        return null
+    }
+
+    // Phase 3: Radio Browser, Local Music Library (NAS A:), AudioIn (Line-In / TV)
+    suspend fun searchRadioBrowser(
+        query: String,
+        countryCode: String? = null,
+        tag: String? = null,
+        limit: Int = 30,
+    ): Result<List<RadioBrowserStation>> = runDirect {
+        radioBrowserClient.searchStations(
+            query = query,
+            countryCode = countryCode,
+            tag = tag,
+            limit = limit,
+        )
+    }
+
+    suspend fun getTopRadioBrowserStations(
+        countryCode: String? = null,
+        limit: Int = 30,
+    ): Result<List<RadioBrowserStation>> = runDirect {
+        radioBrowserClient.getTopStations(countryCode = countryCode, limit = limit)
+    }
+
+    suspend fun saveRadioBrowserStation(station: RadioBrowserStation): Result<RadioStation> = runDirect {
+        val cleanedUrl = station.streamUrl.trim()
+        if (!UrlUtils.isValidStreamUrl(cleanedUrl)) {
+            throw SonosApiException(
+                code = "INVALID_STREAM_URL",
+                message = "Die Stream-Adresse muss mit http:// oder https:// beginnen.",
+                httpStatus = 400,
+            )
+        }
+        val primaryGenre = station.tags
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.isNotBlank() }
+        localStore.addRadioStation(
+            RadioStation(
+                id = UUID.randomUUID().toString(),
+                name = station.name.trim(),
+                streamUrl = cleanedUrl,
+                logoUrl = station.favicon?.trim()?.ifBlank { null },
+                genre = primaryGenre,
+                source = "radio_browser",
+                lastOk = true,
+            )
+        )
+    }
+
+    suspend fun hasLocalMusicLibrary(): Result<Boolean> = runDirect {
+        val ip = firstReachableSpeakerIp() ?: return@runDirect false
+        soapClient.hasLocalMusicLibrary(ip)
+    }
+
+    suspend fun browseLocalLibrary(
+        objectId: String = "A:",
+        start: Int = 0,
+        count: Int = 100,
+    ): Result<LocalLibraryResponse> = runDirect {
+        val ip = firstReachableSpeakerIp()
+            ?: throw SonosApiException("DEVICE_UNREACHABLE", "Kein Sonos-Lautsprecher erreichbar.", 503)
+        soapClient.browseLocalLibrary(ip, objectId, start, count)
+    }
+
+    suspend fun playLocalLibraryItem(
+        deviceId: String,
+        item: LocalLibraryItem,
+        action: String = "play_now",
+    ): Result<PlayResult> = runDirect {
+        val uri = item.uri?.trim()?.takeIf { it.isNotBlank() }
+            ?: throw SonosApiException("NOT_FOUND", "Dieser Eintrag enthält keine abspielbare Adresse.", 404)
+        val coordIp = resolveCoordinatorIp(deviceId)
+        val metadata = if (item.isContainer) {
+            SonosXmlUtils.buildLocalContainerDidlMetadata(
+                objectId = item.id,
+                parentId = item.parentId.ifBlank { "A:" },
+                title = item.title,
+            )
+        } else {
+            SonosXmlUtils.buildTrackDidlMetadata(
+                title = item.title,
+                artist = item.artist.orEmpty(),
+                album = item.album.orEmpty(),
+                albumArtUrl = item.albumArtUrl,
+            )
+        }
+        when (action) {
+            "play_next" -> {
+                soapClient.addUriToQueue(coordIp, uri, metadata, enqueueAsNext = true)
+            }
+            "add_to_queue" -> {
+                soapClient.addUriToQueue(coordIp, uri, metadata, enqueueAsNext = false)
+            }
+            else -> {
+                val coordId = resolveDevice(deviceId)?.coordinatorId?.ifBlank { deviceId } ?: deviceId
+                val currentRepeat = runCatching { soapClient.getCurrentPlayMode(coordIp).second }
+                    .getOrDefault(_activeStatus.value?.repeat ?: "OFF")
+                soapClient.setPlayMode(coordIp, shuffle = false, repeat = currentRepeat)
+                soapClient.clearQueue(coordIp)
+                soapClient.addUriToQueue(coordIp, uri, metadata, enqueueAsNext = false)
+                soapClient.setAvTransportUri(coordIp, "x-rincon-queue:$coordId#0", "")
+                soapClient.seekTrack(coordIp, 0)
+                soapClient.play(coordIp)
+                localStore.recordRecentPlay(
+                    RecentPlayItem(
+                        id = UUID.randomUUID().toString(),
+                        title = item.title,
+                        subtitle = item.subtitle ?: item.artist ?: "Musikbibliothek",
+                        kind = if (item.isContainer) "container" else "music_item",
+                        service = "local_library",
+                        itemId = item.id,
+                        uri = uri,
+                        albumArtUrl = item.albumArtUrl,
+                        playedAt = Instant.now().toString(),
+                    )
+                )
+            }
+        }
+        poller.requestImmediateRefresh()
+        val status = runCatching { fetchStatusNow(deviceId) }.getOrNull()
+        val msg = when (action) {
+            "play_next" -> "Als Nächstes: ${item.title}"
+            "add_to_queue" -> "Zur Warteschlange hinzugefügt: ${item.title}"
+            else -> "Spielt: ${item.title}"
+        }
+        PlayResult(ok = true, deviceId = deviceId, message = msg, status = status)
+    }
+
+    suspend fun getAudioInputs(): Result<List<AudioInputInfo>> = runDirect {
+        if (_devices.value.isEmpty() && _configuredSpeakers.value.isNotEmpty()) {
+            runCatching { refreshDevicesInternal() }
+        }
+        val onlineDevices = _devices.value.filter { it.online && it.ipAddress.isNotBlank() }
+        coroutineScope {
+            onlineDevices.map { dev ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        soapClient.getAudioInputInfo(dev.ipAddress, dev.id, dev.name)
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    suspend fun playAudioInput(deviceId: String, input: AudioInputInfo): Result<PlayResult> = runDirect {
+        val coordIp = resolveCoordinatorIp(deviceId)
+        val label = "${input.roomName} – ${input.inputName}"
+        val metadata = SonosXmlUtils.buildStreamDidlMetadata(label)
+        soapClient.setAvTransportUri(coordIp, input.streamUri, metadata)
+        soapClient.play(coordIp)
+        localStore.recordRecentPlay(
+            RecentPlayItem(
+                id = UUID.randomUUID().toString(),
+                title = label,
+                subtitle = "Line-In / TV",
+                kind = "stream",
+                service = "line_in",
+                uri = input.streamUri,
+                playedAt = Instant.now().toString(),
+            )
+        )
+        poller.requestImmediateRefresh()
+        val status = runCatching { fetchStatusNow(deviceId) }.getOrNull()
+        PlayResult(ok = true, deviceId = deviceId, message = "Spielt: $label", status = status)
+    }
+
+    // Phase 4: Backup & Call Auto-Pause
+    fun exportBackupJson(): String = backupManager.exportJson(localStore, credentialStore)
+
+    fun importBackupJson(rawJson: String, merge: Boolean): Result<BackupImportSummary> {
+        val result = backupManager.importJson(rawJson, localStore, credentialStore, merge)
+        if (result.isSuccess) {
+            _configuredSpeakers.value = localStore.getConfiguredSpeakers()
+            _volumeLimits.value = localStore.getVolumeLimits()
+        }
+        return result
+    }
+
+    fun updateAutoPauseOnCall(enabled: Boolean) = credentialStore.updateAutoPauseOnCall(enabled)
+
+    fun updateResumeAfterCall(enabled: Boolean) = credentialStore.updateResumeAfterCall(enabled)
+
+    suspend fun pausePlayingSpeakersForCall(): List<String> = coroutineScope {
+        val coordinators = _devices.value
+            .filter { it.online && it.isCoordinator && it.ipAddress.isNotBlank() }
+            .distinctBy { it.ipAddress }
+        val pausedIds = coordinators.map { coord ->
+            async(Dispatchers.IO) {
+                val state = runCatching {
+                    soapClient.call(
+                        ip = coord.ipAddress,
+                        controlPath = "/MediaRenderer/AVTransport/Control",
+                        serviceType = "AVTransport",
+                        action = "GetTransportInfo",
+                        params = mapOf("InstanceID" to "0"),
+                    )["CurrentTransportState"]
+                }.getOrNull()
+                if (state.equals("PLAYING", ignoreCase = true)) {
+                    val paused = runCatching { soapClient.pause(coord.ipAddress) }.isSuccess
+                    if (paused) coord.id else null
+                } else {
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
+        if (pausedIds.isNotEmpty()) {
+            poller.requestImmediateRefresh()
+        }
+        pausedIds
+    }
+
+    suspend fun resumeSpeakersAfterCall(deviceIds: List<String>) = coroutineScope {
+        val uniqueIds = deviceIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        uniqueIds.map { id ->
+            async(Dispatchers.IO) {
+                runCatching {
+                    val coordIp = resolveCoordinatorIp(id)
+                    soapClient.play(coordIp)
+                }
+            }
+        }.awaitAll()
+        if (uniqueIds.isNotEmpty()) {
+            poller.requestImmediateRefresh()
+        }
+    }
+
     fun asApiError(throwable: Throwable): SonosApiException = ApiErrorMapper.map(throwable)
 
     companion object {
+        fun clampVolumeToLimit(volume: Int, maxLimit: Int?): Int {
+            return volume.coerceIn(0, maxLimit?.coerceIn(10, 100) ?: 100)
+        }
+
+        fun buildFavoriteFromStatus(
+            status: DeviceStatus,
+            existingFavorites: List<FavoriteItem>,
+        ): FavoriteItem? {
+            val track = status.currentTrack ?: return null
+            val title = track.title.trim()
+            val uri = track.uri?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            if (title.isBlank()) return null
+
+            val normalizedUri = uri.lowercase(Locale.ROOT)
+            val normalizedTitle = title.lowercase(Locale.ROOT)
+            val isDuplicate = existingFavorites.any { fav ->
+                val favUri = fav.uri?.trim()?.lowercase(Locale.ROOT)
+                val favTitle = fav.title.trim().lowercase(Locale.ROOT)
+                (!favUri.isNullOrBlank() && favUri == normalizedUri) ||
+                    (favTitle.isNotBlank() && favTitle == normalizedTitle)
+            }
+            if (isDuplicate) return null
+
+            val isRadio = track.source.equals("radio", ignoreCase = true) ||
+                SonosSoapClient.isStreamUri(uri)
+            val kind = if (isRadio) "radio" else "music_item"
+            val subtitle = listOfNotNull(
+                track.artist.trim().takeIf { it.isNotBlank() },
+                track.album.trim().takeIf { it.isNotBlank() },
+            ).joinToString(" • ").ifBlank { if (isRadio) "Radio" else null }
+            val service = track.source.trim().takeIf { it.isNotBlank() } ?: if (isRadio) "radio" else null
+
+            return FavoriteItem(
+                id = UUID.randomUUID().toString(),
+                source = "custom",
+                title = title,
+                subtitle = subtitle,
+                kind = kind,
+                uri = uri,
+                albumArtUrl = track.albumArtUrl,
+                playable = true,
+                isQuickTile = false,
+                service = service,
+            )
+        }
+
         internal fun findTrackIndexInQueue(queueItems: List<QueueItem>, target: MusicItem): Int {
             val encodedId = SonosXmlUtils.percentEncodeRfc3986(target.id)
             if (encodedId.isNotBlank()) {

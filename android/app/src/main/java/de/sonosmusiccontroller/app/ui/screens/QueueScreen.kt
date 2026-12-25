@@ -20,18 +20,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,12 +70,34 @@ fun QueueScreen(
     onClearQueue: () -> Unit,
     onSaveQueue: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onLoadMore: (() -> Unit)? = null,
+    onFilterChange: ((String) -> Unit)? = null,
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
+    var filterVisible by remember { mutableStateOf(state.queueFilterQuery.isNotBlank()) }
     var draggedIndex by remember { mutableStateOf<Int?>(null) }
     var dragDeltaY by remember { mutableFloatStateOf(0f) }
     val itemHeightPx = with(LocalDensity.current) { 78.dp.toPx() }
+
+    val filterQuery = state.queueFilterQuery.trim()
+    val isFilterActive = filterQuery.isNotEmpty()
+    val displayedItems = remember(state.queueItems, filterQuery) {
+        if (filterQuery.isEmpty()) {
+            state.queueItems
+        } else {
+            state.queueItems.filter { item ->
+                item.title.contains(filterQuery, ignoreCase = true) ||
+                    item.artist.contains(filterQuery, ignoreCase = true) ||
+                    item.album.contains(filterQuery, ignoreCase = true)
+            }
+        }
+    }
+    val countLabel = if (state.queueTotal > state.queueItems.size) {
+        "${state.queueItems.size} von ${state.queueTotal} Titeln"
+    } else {
+        "${state.queueItems.size} Titel"
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -88,12 +114,30 @@ fun QueueScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "${state.activeDevice?.name ?: "Kein Raum"} • ${state.queueItems.size} Titel",
+                    text = "${state.activeDevice?.name ?: "Kein Raum"} • $countLabel",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Row {
+                if (onFilterChange != null) {
+                    IconButton(
+                        onClick = {
+                            if (filterVisible) {
+                                filterVisible = false
+                                onFilterChange("")
+                            } else {
+                                filterVisible = true
+                            }
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (filterVisible) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (filterVisible) "Filter schließen" else "Warteschlange filtern",
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onRefresh,
                     modifier = Modifier.size(48.dp),
@@ -117,6 +161,27 @@ fun QueueScreen(
             }
         }
 
+        if (filterVisible && onFilterChange != null) {
+            OutlinedTextField(
+                value = state.queueFilterQuery,
+                onValueChange = onFilterChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                placeholder = { Text("Nach Titel, Interpret oder Album filtern …") },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (state.queueFilterQuery.isNotEmpty()) {
+                        IconButton(onClick = { onFilterChange("") }) {
+                            Icon(Icons.Rounded.Clear, contentDescription = "Filter leeren")
+                        }
+                    }
+                },
+            )
+        }
+
         when {
             state.queueLoading && state.queueItems.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -132,6 +197,15 @@ fun QueueScreen(
                     )
                 }
             }
+            displayedItems.isEmpty() -> {
+                Box(Modifier.padding(16.dp)) {
+                    EmptyStateCard(
+                        icon = Icons.Rounded.Search,
+                        title = "Keine passenden Titel",
+                        message = "Für „$filterQuery“ wurden in der Warteschlange keine Titel gefunden.",
+                    )
+                }
+            }
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -139,14 +213,47 @@ fun QueueScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(
-                        items = state.queueItems,
-                        key = { idx, item -> "${item.uri}_${item.title}_$idx" },
+                        items = displayedItems,
+                        key = { idx, item -> "${item.uri}_${item.title}_${item.index}_$idx" },
                     ) { listIdx, item ->
-                        val isDragging = draggedIndex == listIdx
+                        val isDragging = !isFilterActive && draggedIndex == listIdx
                         val containerColor = if (item.isCurrent) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerLow
+                        }
+
+                        val dragModifier = if (!isFilterActive) {
+                            Modifier.pointerInput(state.queueItems.size, listIdx) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggedIndex = listIdx
+                                        dragDeltaY = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggedIndex = null
+                                        dragDeltaY = 0f
+                                    },
+                                    onDragEnd = {
+                                        val from = draggedIndex
+                                        if (from != null) {
+                                            val offsetSteps = (dragDeltaY / itemHeightPx).toInt()
+                                            val target = (from + offsetSteps).coerceIn(0, state.queueItems.lastIndex)
+                                            if (target != from) {
+                                                onReorder(state.queueItems[from].index, state.queueItems[target].index)
+                                            }
+                                        }
+                                        draggedIndex = null
+                                        dragDeltaY = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragDeltaY += dragAmount.y
+                                    },
+                                )
+                            }
+                        } else {
+                            Modifier
                         }
 
                         Surface(
@@ -160,34 +267,7 @@ fun QueueScreen(
                                     shadowElevation = if (isDragging) 12f else 0f
                                 }
                                 .clickable { onPlayItem(item.index) }
-                                .pointerInput(state.queueItems.size, listIdx) {
-                                    detectDragGesturesAfterLongPress(
-                                        onDragStart = {
-                                            draggedIndex = listIdx
-                                            dragDeltaY = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggedIndex = null
-                                            dragDeltaY = 0f
-                                        },
-                                        onDragEnd = {
-                                            val from = draggedIndex
-                                            if (from != null) {
-                                                val offsetSteps = (dragDeltaY / itemHeightPx).toInt()
-                                                val target = (from + offsetSteps).coerceIn(0, state.queueItems.lastIndex)
-                                                if (target != from) {
-                                                    onReorder(state.queueItems[from].index, state.queueItems[target].index)
-                                                }
-                                            }
-                                            draggedIndex = null
-                                            dragDeltaY = 0f
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            dragDeltaY += dragAmount.y
-                                        },
-                                    )
-                                },
+                                .then(dragModifier),
                             shape = RoundedCornerShape(14.dp),
                             color = containerColor,
                         ) {
@@ -199,11 +279,15 @@ fun QueueScreen(
                             ) {
                                 Icon(
                                     imageVector = if (item.isCurrent) Icons.Rounded.GraphicEq else Icons.Rounded.DragHandle,
-                                    contentDescription = "Gedrückt halten zum Verschieben",
-                                    tint = if (item.isCurrent) {
-                                        MaterialTheme.colorScheme.primary
+                                    contentDescription = if (isFilterActive) {
+                                        "Verschieben bei aktivem Filter deaktiviert"
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        "Gedrückt halten zum Verschieben"
+                                    },
+                                    tint = when {
+                                        item.isCurrent -> MaterialTheme.colorScheme.primary
+                                        isFilterActive -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
@@ -236,8 +320,11 @@ fun QueueScreen(
                                 if (listIdx > 0) {
                                     IconButton(
                                         onClick = {
-                                            onReorder(item.index, state.queueItems[listIdx - 1].index)
+                                            if (!isFilterActive) {
+                                                onReorder(item.index, state.queueItems[listIdx - 1].index)
+                                            }
                                         },
+                                        enabled = !isFilterActive,
                                         modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
@@ -247,11 +334,14 @@ fun QueueScreen(
                                         )
                                     }
                                 }
-                                if (listIdx < state.queueItems.lastIndex) {
+                                if (listIdx < displayedItems.lastIndex) {
                                     IconButton(
                                         onClick = {
-                                            onReorder(item.index, state.queueItems[listIdx + 1].index)
+                                            if (!isFilterActive) {
+                                                onReorder(item.index, state.queueItems[listIdx + 1].index)
+                                            }
                                         },
+                                        enabled = !isFilterActive,
                                         modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
@@ -270,6 +360,26 @@ fun QueueScreen(
                                         contentDescription = "Entfernen",
                                         modifier = Modifier.size(19.dp),
                                     )
+                                }
+                            }
+                        }
+                    }
+                    if (!isFilterActive && state.queueItems.size < state.queueTotal && onLoadMore != null) {
+                        item(key = "queue_load_more") {
+                            OutlinedButton(
+                                onClick = onLoadMore,
+                                enabled = !state.queueLoadingMore,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (state.queueLoadingMore) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Lädt …")
+                                } else {
+                                    Text("Weitere Titel laden")
                                 }
                             }
                         }

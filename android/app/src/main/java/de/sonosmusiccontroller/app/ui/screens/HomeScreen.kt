@@ -1,7 +1,9 @@
 package de.sonosmusiccontroller.app.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +23,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.GroupWork
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,17 +54,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.sonosmusiccontroller.app.data.model.AudioInputInfo
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
+import de.sonosmusiccontroller.app.data.model.SonosScene
 import de.sonosmusiccontroller.app.ui.components.ArtworkImage
 import de.sonosmusiccontroller.app.ui.components.ClickableBadge
 import de.sonosmusiccontroller.app.ui.components.SectionHeader
 import de.sonosmusiccontroller.app.ui.components.SpeakerSelectorRow
 import de.sonosmusiccontroller.app.ui.components.VolumeControlRow
+import de.sonosmusiccontroller.app.ui.components.sceneIconForName
 import de.sonosmusiccontroller.app.ui.format.Formatters
 import de.sonosmusiccontroller.app.ui.state.MainUiState
 
@@ -77,8 +90,23 @@ fun HomeScreen(
     onOpenLibrary: () -> Unit,
     onOpenDevices: () -> Unit,
     modifier: Modifier = Modifier,
+    onPauseAll: (() -> Unit)? = null,
+    onStartPartyMode: (() -> Unit)? = null,
+    onUngroupAll: (() -> Unit)? = null,
+    onOpenAlarms: (() -> Unit)? = null,
+    onRunScene: ((SonosScene) -> Unit)? = null,
+    onAddScene: (() -> Unit)? = null,
+    onEditScene: ((SonosScene) -> Unit)? = null,
+    onPlayAudioInput: ((AudioInputInfo) -> Unit)? = null,
 ) {
     val status = state.activeStatus
+    val onlineCount = state.devices.count { it.online }
+    val hasHouseholdActions = onlineCount >= 1 && (
+        onPauseAll != null ||
+            (onStartPartyMode != null && onlineCount >= 2) ||
+            (onUngroupAll != null && state.groups.isNotEmpty()) ||
+            onOpenAlarms != null
+        )
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -218,6 +246,80 @@ fun HomeScreen(
             }
         }
 
+        // Haushalts-Schnellaktionen
+        if (hasHouseholdActions) {
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onPauseAll != null) {
+                        item(key = "household_pause_all") {
+                            AssistChip(
+                                onClick = onPauseAll,
+                                enabled = !state.householdActionBusy,
+                                label = { Text("Alle pausieren") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PauseCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (onStartPartyMode != null && onlineCount >= 2) {
+                        item(key = "household_party_mode") {
+                            AssistChip(
+                                onClick = onStartPartyMode,
+                                enabled = !state.householdActionBusy,
+                                label = { Text("Überall abspielen") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GroupWork,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (onUngroupAll != null && state.groups.isNotEmpty()) {
+                        item(key = "household_ungroup_all") {
+                            AssistChip(
+                                onClick = onUngroupAll,
+                                enabled = !state.householdActionBusy,
+                                label = { Text("Alle trennen") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LinkOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (onOpenAlarms != null) {
+                        item(key = "household_alarms") {
+                            AssistChip(
+                                onClick = onOpenAlarms,
+                                label = { Text("Wecker") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Alarm,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Hero Now-Playing Card
         item {
             Card(
@@ -330,6 +432,81 @@ fun HomeScreen(
                             onVolumeChange = onVolumeChange,
                             onToggleMute = onToggleMute,
                         )
+                    }
+                }
+            }
+        }
+
+        // Szenen-Sektion
+        if (state.scenes.isNotEmpty() || onAddScene != null) {
+            item {
+                Column {
+                    SectionHeader(
+                        title = "Szenen",
+                        actionLabel = if (onAddScene != null) "Neu" else null,
+                        onAction = onAddScene,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (state.scenes.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(state.scenes, key = { it.id }) { scene ->
+                                SceneQuickCard(
+                                    scene = scene,
+                                    onRun = { onRunScene?.invoke(scene) },
+                                    onEdit = onEditScene?.let { cb -> { cb(scene) } },
+                                )
+                            }
+                        }
+                    } else if (onAddScene != null) {
+                        Row(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            AssistChip(
+                                onClick = onAddScene,
+                                label = { Text("Erste Szene anlegen") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Eingangsquellen (Line-In)
+        if (state.audioInputs.isNotEmpty()) {
+            item {
+                Column {
+                    SectionHeader(
+                        title = "Eingangsquellen",
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(state.audioInputs, key = { "${it.deviceId}_${it.streamUri}" }) { input ->
+                            AssistChip(
+                                onClick = { onPlayAudioInput?.invoke(input) },
+                                enabled = onPlayAudioInput != null,
+                                label = { Text("${input.roomName}: ${input.inputName}") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Input,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -507,4 +684,98 @@ private fun QuickTileCard(
             )
         }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SceneQuickCard(
+    scene: SonosScene,
+    onRun: () -> Unit,
+    onEdit: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = modifier
+            .width(164.dp)
+            .clip(shape)
+            .combinedClickable(
+                onClick = onRun,
+                onLongClick = onEdit,
+            ),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = sceneIconForName(scene.iconName),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (onEdit != null) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Szene bearbeiten",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = scene.name,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatSceneSubtitle(scene),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun formatSceneSubtitle(scene: SonosScene): String {
+    val roomPart = when (val count = scene.targetDeviceIds.size) {
+        0 -> "Aktiver Raum"
+        1 -> "1 Raum"
+        else -> "$count Räume"
+    }
+    val sourcePart = when (scene.sourceKind.lowercase()) {
+        "pause" -> "Pause"
+        "favorite" -> scene.sourceTitle?.takeIf { it.isNotBlank() } ?: "Favorit"
+        "radio" -> scene.sourceTitle?.takeIf { it.isNotBlank() } ?: "Radio"
+        "sonos_playlist" -> scene.sourceTitle?.takeIf { it.isNotBlank() } ?: "Sonos-Playlist"
+        "local_playlist" -> scene.sourceTitle?.takeIf { it.isNotBlank() } ?: "Playlist"
+        else -> null
+    }
+    return listOfNotNull(roomPart, sourcePart).joinToString(" • ")
 }

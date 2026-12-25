@@ -56,6 +56,7 @@ object Formatters {
             "spotify" -> "Spotify"
             "radio", "tunein" -> "Radio"
             "sonos", "queue" -> "Sonos"
+            "local_library", "nas" -> "Musikbibliothek"
             "line_in", "tv" -> "Eingang / TV"
             null, "" -> "Wiedergabe"
             else -> source.replace('_', ' ')
@@ -89,6 +90,58 @@ object Formatters {
             "container" -> "Sammlung"
             "stream" -> "Stream"
             else -> "Eintrag"
+        }
+    }
+
+    fun formatAlarmRecurrence(recurrence: String?): String {
+        val raw = recurrence?.trim().orEmpty()
+        if (raw.isEmpty()) return "—"
+        val upper = raw.uppercase(Locale.ROOT)
+        return when {
+            upper == "ONCE" -> "Einmalig"
+            upper == "DAILY" -> "Täglich"
+            upper == "WEEKDAYS" -> "Werktags"
+            upper == "WEEKENDS" -> "Wochenende"
+            upper.startsWith("ON_") -> {
+                val days = upper.removePrefix("ON_")
+                    .mapNotNull { digit ->
+                        when (digit) {
+                            '0' -> "So"
+                            '1' -> "Mo"
+                            '2' -> "Di"
+                            '3' -> "Mi"
+                            '4' -> "Do"
+                            '5' -> "Fr"
+                            '6' -> "Sa"
+                            else -> null
+                        }
+                    }
+                    .distinct()
+                if (days.isNotEmpty()) days.joinToString(", ") else raw
+            }
+            else -> raw
+        }
+    }
+
+    fun formatAlarmTime(hhMmSs: String?): String {
+        val raw = hhMmSs?.trim().orEmpty()
+        if (raw.isEmpty()) return "—"
+        val parts = raw.split(":")
+        return if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+            "${parts[0]}:${parts[1]}"
+        } else {
+            raw
+        }
+    }
+
+    fun formatBitrate(codec: String?, bitrate: Int): String {
+        val cleanCodec = codec?.trim()?.uppercase(Locale.ROOT)?.ifBlank { null }
+        val bitrateLabel = if (bitrate > 0) "$bitrate kbit/s" else null
+        return when {
+            cleanCodec != null && bitrateLabel != null -> "$cleanCodec • $bitrateLabel"
+            cleanCodec != null -> cleanCodec
+            bitrateLabel != null -> bitrateLabel
+            else -> ""
         }
     }
 }

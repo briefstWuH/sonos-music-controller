@@ -8,6 +8,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <uses-feature
+        android:name="android.hardware.nfc"
+        android:required="false" />
 
     <application
         android:name=".SonosApp"
@@ -38,6 +44,13 @@
                     android:host="open"
                     android:scheme="sonoscontroller" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:host="open"
+                    android:scheme="sonoscontroller" />
+            </intent-filter>
         </activity>
 
         <!-- Remote Media3 session mirroring Sonos speakers (no local audio playback) -->
@@ -62,21 +75,104 @@
             </intent-filter>
         </service>
 
-        <!-- Home-screen Widget -->
+        <!-- Home-screen Widget: Standard Player (4x1) -->
         <receiver
             android:name=".system.SonosAppWidgetProvider"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="@string/widget_standard_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="de.sonosmusiccontroller.app.WIDGET_PLAY_PAUSE" />
                 <action android:name="de.sonosmusiccontroller.app.WIDGET_NEXT" />
                 <action android:name="de.sonosmusiccontroller.app.WIDGET_VOL_DOWN" />
                 <action android:name="de.sonosmusiccontroller.app.WIDGET_VOL_UP" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_MUTE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/sonos_widget_info" />
+        </receiver>
+
+        <!-- Home-screen Widget: Large Player (4x2) -->
+        <receiver
+            android:name=".system.SonosLargePlayerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_large_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_PLAY_PAUSE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_PREV" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_NEXT" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_VOL_DOWN" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_VOL_UP" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_MUTE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_LARGE_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonos_large_widget_info" />
+        </receiver>
+
+        <!-- Home-screen Widget: Mini Player (2x1) -->
+        <receiver
+            android:name=".system.SonosMiniWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_mini_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_MINI_PLAY_PAUSE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_MINI_MUTE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonos_mini_widget_info" />
+        </receiver>
+
+        <!-- Home-screen Widget: Quick Launch Favorites & Radio (4x2) -->
+        <receiver
+            android:name=".system.SonosQuickLaunchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_QUICK_PLAY" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_QUICK_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonos_quick_widget_info" />
+        </receiver>
+
+        <!-- Home-screen Widget: Rooms Overview (4x2) -->
+        <receiver
+            android:name=".system.SonosRoomsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_rooms_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_ROOMS_SELECT" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_ROOMS_PLAY" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_ROOMS_MUTE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_ROOMS_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonos_rooms_widget_info" />
+        </receiver>
+
+        <!-- Home-screen Widget: Sleep Timer (3x1) -->
+        <receiver
+            android:name=".system.SonosSleepTimerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_sleep_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="de.sonosmusiccontroller.app.WIDGET_SET_SLEEP" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sonos_sleep_widget_info" />
         </receiver>
     </application>
 </manifest>

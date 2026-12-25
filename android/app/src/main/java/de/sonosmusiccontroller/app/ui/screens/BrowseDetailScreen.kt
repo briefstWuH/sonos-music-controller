@@ -61,6 +61,7 @@ fun BrowseDetailScreen(
     onAddFavorite: (MusicItem) -> Unit,
     modifier: Modifier = Modifier,
     onPlayTrackInContext: ((MusicItem, MusicItem) -> Unit)? = null,
+    onLoadMore: (() -> Unit)? = null,
 ) {
     val isPlayableContainer = level.canPlay &&
         (level.itemType.equals("playlist", ignoreCase = true) ||
@@ -175,6 +176,26 @@ fun BrowseDetailScreen(
                             onAddToQueue = { onPlayItem(item, "add_to_queue", false) },
                             onAddFavorite = { onAddFavorite(item) },
                         )
+                    }
+                    if (level.hasMore && onLoadMore != null) {
+                        item(key = "browse_load_more") {
+                            OutlinedButton(
+                                onClick = onLoadMore,
+                                enabled = !level.isLoadingMore,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (level.isLoadingMore) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Lädt …")
+                                } else {
+                                    Text("Mehr laden")
+                                }
+                            }
+                        }
                     }
                 }
             }

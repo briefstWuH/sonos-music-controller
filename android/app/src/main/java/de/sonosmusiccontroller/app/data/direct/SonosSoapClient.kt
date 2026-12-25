@@ -2,10 +2,16 @@ package de.sonosmusiccontroller.app.data.direct
 
 import de.sonosmusiccontroller.app.data.api.SonosApiException
 import de.sonosmusiccontroller.app.data.api.UrlUtils
+import de.sonosmusiccontroller.app.data.model.AudioInputInfo
+import de.sonosmusiccontroller.app.data.model.DeviceHardwareSettings
 import de.sonosmusiccontroller.app.data.model.DeviceStatus
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
+import de.sonosmusiccontroller.app.data.model.LocalLibraryItem
+import de.sonosmusiccontroller.app.data.model.LocalLibraryResponse
 import de.sonosmusiccontroller.app.data.model.QueueItem
 import de.sonosmusiccontroller.app.data.model.QueueResponse
+import de.sonosmusiccontroller.app.data.model.SonosAlarm
+import de.sonosmusiccontroller.app.data.model.SonosPlaylist
 import de.sonosmusiccontroller.app.data.model.SoundSettings
 import de.sonosmusiccontroller.app.data.model.TrackInfo
 import de.sonosmusiccontroller.app.data.model.UpdateSoundRequest
@@ -653,6 +659,294 @@ class SonosSoapClient(
         )
         val entries = SonosXmlUtils.parseDidlLite(values["Result"].orEmpty())
         return entries.map { entry -> classifyFavorite(entry, ip) }
+    }
+
+    // Sonos Playlists (SQ:)
+    suspend fun getSonosPlaylists(ip: String): List<SonosPlaylist> {
+        val values = call(
+            ip = ip,
+            controlPath = "/MediaServer/ContentDirectory/Control",
+            serviceType = "ContentDirectory",
+            action = "Browse",
+            params = mapOf(
+                "ObjectID" to "SQ:",
+                "BrowseFlag" to "BrowseDirectChildren",
+                "Filter" to "*",
+                "StartingIndex" to "0",
+                "RequestedCount" to "200",
+                "SortCriteria" to "",
+            ),
+        )
+        val entries = SonosXmlUtils.parseDidlLite(values["Result"].orEmpty())
+        return entries.mapNotNull { entry ->
+            if (entry.resUri.isNullOrBlank() && entry.id.isBlank()) return@mapNotNull null
+            val uri = entry.resUri ?: "file:///jffs/settings/savedqueues.rsq#${entry.id.substringAfter(':', "")}"
+            SonosPlaylist(
+                id = entry.id.ifBlank { uri },
+                title = entry.title.ifBlank { "Sonos-Playlist" },
+                uri = uri,
+                albumArtUrl = UrlUtils.resolveSpeakerArtworkUrl(entry.albumArtUri, ip),
+            )
+        }
+    }
+
+    suspend fun getSonosPlaylistTracks(
+        ip: String,
+        objectId: String,
+        start: Int = 0,
+        count: Int = 100,
+    ): QueueResponse {
+        val safeStart = start.coerceAtLeast(0)
+        val values = call(
+            ip = ip,
+            controlPath = "/MediaServer/ContentDirectory/Control",
+            serviceType = "ContentDirectory",
+            action = "Browse",
+            params = mapOf(
+                "ObjectID" to objectId,
+                "BrowseFlag" to "BrowseDirectChildren",
+                "Filter" to "dc:title,res,dc:creator,upnp:album,upnp:albumArtURI",
+                "StartingIndex" to safeStart.toString(),
+                "RequestedCount" to count.coerceIn(1, 500).toString(),
+                "SortCriteria" to "",
+            ),
+        )
+        val entries = SonosXmlUtils.parseDidlLite(values["Result"].orEmpty())
+        val total = values["TotalMatches"]?.toIntOrNull() ?: entries.size
+        val items = entries.mapIndexed { offset, entry ->
+            QueueItem(
+                index = safeStart + offset,
+                title = entry.title,
+                artist = entry.creator,
+                album = entry.album,
+                albumArtUrl = UrlUtils.resolveSpeakerArtworkUrl(entry.albumArtUri, ip),
+                durationSeconds = SonosXmlUtils.parseHhMmSs(entry.resDuration),
+                uri = entry.resUri.orEmpty(),
+                isCurrent = false,
+            )
+        }
+        return QueueResponse(deviceId = objectId, total = total, items = items)
+    }
+
+    suspend fun deleteSonosPlaylist(ip: String, objectId: String) {
+        call(
+            ip = ip,
+            controlPath = "/MediaServer/ContentDirectory/Control",
+            serviceType = "ContentDirectory",
+            action = "DestroyObject",
+            params = mapOf("ObjectID" to objectId),
+        )
+    }
+
+    // AlarmClock
+    suspend fun listAlarms(ip: String): List<SonosAlarm> {
+        val values = call(
+            ip = ip,
+            controlPath = "/AlarmClock/Control",
+            serviceType = "AlarmClock",
+            action = "ListAlarms",
+        )
+        return SonosXmlUtils.parseAlarmList(values["CurrentAlarmList"].orEmpty())
+    }
+
+    suspend fun createAlarm(ip: String, alarm: SonosAlarm): String {
+        val values = call(
+            ip = ip,
+            controlPath = "/AlarmClock/Control",
+            serviceType = "AlarmClock",
+            action = "CreateAlarm",
+            params = mapOf(
+                "StartLocalTime" to alarm.startLocalTime,
+                "Duration" to alarm.duration,
+                "Recurrence" to alarm.recurrence,
+                "Enabled" to if (alarm.enabled) "1" else "0",
+                "RoomUUID" to alarm.roomUuid,
+                "ProgramURI" to alarm.programUri,
+                "ProgramMetaData" to alarm.programMetaData,
+                "PlayMode" to alarm.playMode,
+                "Volume" to alarm.volume.coerceIn(0, 100).toString(),
+                "IncludeLinkedZones" to if (alarm.includeLinkedZones) "1" else "0",
+            ),
+        )
+        return values["AssignedID"].orEmpty()
+    }
+
+    suspend fun updateAlarm(ip: String, alarm: SonosAlarm) {
+        call(
+            ip = ip,
+            controlPath = "/AlarmClock/Control",
+            serviceType = "AlarmClock",
+            action = "UpdateAlarm",
+            params = mapOf(
+                "ID" to alarm.id,
+                "StartLocalTime" to alarm.startLocalTime,
+                "Duration" to alarm.duration,
+                "Recurrence" to alarm.recurrence,
+                "Enabled" to if (alarm.enabled) "1" else "0",
+                "RoomUUID" to alarm.roomUuid,
+                "ProgramURI" to alarm.programUri,
+                "ProgramMetaData" to alarm.programMetaData,
+                "PlayMode" to alarm.playMode,
+                "Volume" to alarm.volume.coerceIn(0, 100).toString(),
+                "IncludeLinkedZones" to if (alarm.includeLinkedZones) "1" else "0",
+            ),
+        )
+    }
+
+    suspend fun destroyAlarm(ip: String, alarmId: String) {
+        call(
+            ip = ip,
+            controlPath = "/AlarmClock/Control",
+            serviceType = "AlarmClock",
+            action = "DestroyAlarm",
+            params = mapOf("ID" to alarmId),
+        )
+    }
+
+    // Device Hardware Settings (LED, Touch/Button Lock) & Volume Ramp
+    suspend fun getHardwareSettings(ip: String, deviceId: String): DeviceHardwareSettings {
+        val ledOn = runCatching {
+            val raw = call(
+                ip = ip,
+                controlPath = "/DeviceProperties/Control",
+                serviceType = "DeviceProperties",
+                action = "GetLEDState",
+            )["CurrentLEDState"] ?: return@runCatching null
+            raw.equals("On", ignoreCase = true)
+        }.getOrNull()
+
+        val buttonLockOn = runCatching {
+            val raw = call(
+                ip = ip,
+                controlPath = "/DeviceProperties/Control",
+                serviceType = "DeviceProperties",
+                action = "GetButtonLockState",
+            )["CurrentButtonLockState"] ?: return@runCatching null
+            raw.equals("On", ignoreCase = true)
+        }.getOrNull()
+
+        return DeviceHardwareSettings(
+            deviceId = deviceId,
+            ledOn = ledOn,
+            buttonLockOn = buttonLockOn,
+            supportsLed = ledOn != null,
+            supportsButtonLock = buttonLockOn != null,
+        )
+    }
+
+    suspend fun setLedState(ip: String, enabled: Boolean) {
+        call(
+            ip = ip,
+            controlPath = "/DeviceProperties/Control",
+            serviceType = "DeviceProperties",
+            action = "SetLEDState",
+            params = mapOf("DesiredLEDState" to if (enabled) "On" else "Off"),
+        )
+    }
+
+    suspend fun setButtonLockState(ip: String, locked: Boolean) {
+        call(
+            ip = ip,
+            controlPath = "/DeviceProperties/Control",
+            serviceType = "DeviceProperties",
+            action = "SetButtonLockState",
+            params = mapOf("DesiredButtonLockState" to if (locked) "On" else "Off"),
+        )
+    }
+
+    suspend fun rampToVolume(
+        ip: String,
+        desiredVolume: Int,
+        rampType: String = "SLEEP_TIMER_RAMP_TYPE",
+    ) {
+        call(
+            ip = ip,
+            controlPath = "/MediaRenderer/RenderingControl/Control",
+            serviceType = "RenderingControl",
+            action = "RampToVolume",
+            params = mapOf(
+                "InstanceID" to "0",
+                "Channel" to "Master",
+                "RampType" to rampType,
+                "DesiredVolume" to desiredVolume.coerceIn(0, 100).toString(),
+                "ResetVolumeAfter" to "0",
+                "ProgramURI" to "",
+            ),
+        )
+    }
+
+    // Local Music Library (NAS / A:) & AudioIn (Line-In / TV)
+    suspend fun browseLocalLibrary(
+        ip: String,
+        objectId: String = "A:",
+        start: Int = 0,
+        count: Int = 100,
+    ): LocalLibraryResponse {
+        val values = call(
+            ip = ip,
+            controlPath = "/MediaServer/ContentDirectory/Control",
+            serviceType = "ContentDirectory",
+            action = "Browse",
+            params = mapOf(
+                "ObjectID" to objectId,
+                "BrowseFlag" to "BrowseDirectChildren",
+                "Filter" to "dc:title,res,dc:creator,upnp:album,upnp:albumArtURI,upnp:class",
+                "StartingIndex" to start.coerceAtLeast(0).toString(),
+                "RequestedCount" to count.coerceIn(1, 500).toString(),
+                "SortCriteria" to "",
+            ),
+        )
+        val entries = SonosXmlUtils.parseDidlLite(values["Result"].orEmpty())
+        val total = values["TotalMatches"]?.toIntOrNull() ?: entries.size
+        val items = entries.map { entry ->
+            val artist = entry.creator.takeIf { it.isNotBlank() }
+            val album = entry.album.takeIf { it.isNotBlank() }
+            val subtitle = listOfNotNull(artist, album)
+                .joinToString(" • ")
+                .takeIf { it.isNotBlank() }
+            LocalLibraryItem(
+                id = entry.id.ifBlank { entry.title },
+                parentId = entry.parentId.ifBlank { objectId },
+                title = entry.title,
+                subtitle = subtitle,
+                artist = artist,
+                album = album,
+                albumArtUrl = UrlUtils.resolveSpeakerArtworkUrl(entry.albumArtUri, ip),
+                uri = entry.resUri,
+                isContainer = entry.isContainer,
+                durationSeconds = SonosXmlUtils.parseHhMmSs(entry.resDuration),
+            )
+        }
+        return LocalLibraryResponse(objectId = objectId, total = total, items = items)
+    }
+
+    suspend fun hasLocalMusicLibrary(ip: String): Boolean {
+        return runCatching {
+            browseLocalLibrary(ip, "A:TRACKS", start = 0, count = 1).total > 0
+        }.getOrDefault(false)
+    }
+
+    suspend fun getAudioInputInfo(ip: String, deviceId: String, roomName: String): AudioInputInfo? {
+        return runCatching {
+            val values = call(
+                ip = ip,
+                controlPath = "/AudioIn/Control",
+                serviceType = "AudioIn",
+                action = "GetAudioInputAttributes",
+            )
+            val inputName = values["CurrentName"]?.trim().orEmpty()
+            if (inputName.isBlank()) {
+                null
+            } else {
+                AudioInputInfo(
+                    deviceId = deviceId,
+                    roomName = roomName,
+                    inputName = inputName,
+                    icon = values["CurrentIcon"].orEmpty(),
+                    streamUri = "x-rincon-stream:$deviceId",
+                )
+            }
+        }.getOrNull()
     }
 
     // Full Device Status

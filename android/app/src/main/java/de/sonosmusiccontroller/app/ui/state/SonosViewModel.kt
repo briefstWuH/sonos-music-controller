@@ -5,12 +5,22 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.sonosmusiccontroller.app.SonosApp
 import de.sonosmusiccontroller.app.data.api.SonosApiException
+import de.sonosmusiccontroller.app.data.model.AudioInputInfo
 import de.sonosmusiccontroller.app.data.model.FavoriteItem
+import de.sonosmusiccontroller.app.data.model.LocalLibraryItem
 import de.sonosmusiccontroller.app.data.model.MusicItem
+import de.sonosmusiccontroller.app.data.model.NfcTagAction
+import de.sonosmusiccontroller.app.data.model.RadioBrowserStation
 import de.sonosmusiccontroller.app.data.model.RadioStation
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
+import de.sonosmusiccontroller.app.data.model.SavedPlaylist
+import de.sonosmusiccontroller.app.data.model.SonosAlarm
+import de.sonosmusiccontroller.app.data.model.SonosPlaylist
+import de.sonosmusiccontroller.app.data.model.SonosScene
 import de.sonosmusiccontroller.app.data.security.ThemeMode
 import de.sonosmusiccontroller.app.system.FavoriteShortcutManager
+import de.sonosmusiccontroller.app.system.NfcSonosHelper
+import de.sonosmusiccontroller.app.system.SonosQuickLaunchWidgetProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +42,11 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
             customFavorites = repository.getCustomFavorites(),
             radioStations = repository.getRadioStations(),
             recentPlays = repository.getRecent(),
+            searchHistory = repository.getSearchHistory(),
+            localPlaylists = repository.getLocalPlaylists(),
+            scenes = repository.getScenes(),
+            volumeLimits = repository.getVolumeLimits(),
+            callPermissionGranted = app.callStateMonitor.hasPermission(),
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -86,6 +101,11 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(groups = grps) }
             }
         }
+        viewModelScope.launch {
+            repository.volumeLimits.collect { limits ->
+                _uiState.update { it.copy(volumeLimits = limits) }
+            }
+        }
     }
 
     private fun startPositionTicker() {
@@ -130,6 +150,11 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                     customFavorites = repository.getCustomFavorites(),
                     radioStations = repository.getRadioStations(),
                     recentPlays = repository.getRecent(),
+                    searchHistory = repository.getSearchHistory(),
+                    localPlaylists = repository.getLocalPlaylists(),
+                    scenes = repository.getScenes(),
+                    volumeLimits = repository.getVolumeLimits(),
+                    callPermissionGranted = app.callStateMonitor.hasPermission(),
                 )
             }
 
@@ -155,9 +180,14 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                         refreshStatus(resolvedId)
                         refreshQueue(resolvedId)
                         refreshSound(resolvedId)
+                        refreshHardwareSettings(resolvedId)
                     }
                     refreshFavorites()
                     refreshSearchCategories()
+                    refreshPlaylists()
+                    refreshScenes()
+                    checkLocalLibrary()
+                    refreshAudioInputs()
                 }
             }.onFailure { if (!initial) handleError(it) }
 
@@ -168,10 +198,17 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun selectDevice(deviceId: String) {
         if (deviceId.isBlank()) return
         repository.selectDevice(deviceId)
-        _uiState.update { it.copy(selectedDeviceId = deviceId, soundSettings = null) }
+        _uiState.update {
+            it.copy(
+                selectedDeviceId = deviceId,
+                soundSettings = null,
+                hardwareSettings = null,
+            )
+        }
         refreshStatus(deviceId)
         refreshQueue(deviceId)
         refreshSound(deviceId)
+        refreshHardwareSettings(deviceId)
     }
 
     fun refreshStatus(deviceId: String = _uiState.value.selectedDeviceId) {
@@ -667,9 +704,41 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { response ->
                     val where = if (response.savedAs == "sonos_playlist") "auf Sonos" else "lokal"
                     showMessage("Playlist „${response.title}“ ($where) gespeichert.")
+                    refreshPlaylists()
                 }
                 .onFailure { handleError(it) }
         }
+    }
+
+    fun loadMoreQueue() {
+        val state = _uiState.value
+        val deviceId = state.selectedDeviceId.ifBlank { repository.currentDeviceId() }
+        if (deviceId.isBlank()) return
+        if (state.queueLoading || state.queueLoadingMore) return
+        if (state.queueItems.size >= state.queueTotal) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(queueLoadingMore = true) }
+            repository.getQueue(deviceId, start = state.queueItems.size, count = 100)
+                .onSuccess { response ->
+                    _uiState.update { current ->
+                        val existingIndices = current.queueItems.mapTo(HashSet()) { it.index }
+                        val appended = response.items.filter { it.index !in existingIndices }
+                        current.copy(
+                            queueItems = current.queueItems + appended,
+                            queueTotal = response.total.coerceAtLeast(current.queueItems.size + appended.size),
+                            queueLoadingMore = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(queueLoadingMore = false) }
+                    handleError(error, silent = true)
+                }
+        }
+    }
+
+    fun updateQueueFilter(query: String) {
+        _uiState.update { it.copy(queueFilterQuery = query) }
     }
 
     // Amazon Music SMAPI
@@ -763,10 +832,17 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         val query = _uiState.value.searchQuery.trim()
         if (query.isEmpty()) return
         val category = _uiState.value.selectedCategory
+        val updatedHistory = repository.recordSearchQuery(query)
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(searchLoading = true, searchError = null, searchPerformed = true)
+                it.copy(
+                    searchLoading = true,
+                    searchLoadingMore = false,
+                    searchError = null,
+                    searchPerformed = true,
+                    searchHistory = updatedHistory,
+                )
             }
             repository.searchMusic(query = query, category = category)
                 .onSuccess { response ->
@@ -789,6 +865,56 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+    }
+
+    fun loadMoreSearchResults() {
+        val state = _uiState.value
+        val query = state.searchQuery.trim()
+        if (query.isEmpty() || state.searchLoading || state.searchLoadingMore || !state.searchHasMore) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(searchLoadingMore = true) }
+            repository.searchMusic(
+                query = query,
+                category = state.selectedCategory,
+                index = state.searchResults.size,
+            )
+                .onSuccess { response ->
+                    _uiState.update { current ->
+                        val existingIds = current.searchResults.mapTo(HashSet()) { it.id }
+                        val appended = response.items.filter { it.id !in existingIds }
+                        current.copy(
+                            searchResults = current.searchResults + appended,
+                            searchHasMore = response.hasMore && appended.isNotEmpty(),
+                            searchLoadingMore = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(searchLoadingMore = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun selectSearchHistoryItem(query: String) {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update { it.copy(searchQuery = cleaned) }
+        performSearch()
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        val updated = repository.removeSearchQuery(query)
+        _uiState.update { it.copy(searchHistory = updated) }
+    }
+
+    fun clearSearchHistory() {
+        repository.clearSearchHistory()
+        _uiState.update { it.copy(searchHistory = emptyList()) }
+    }
+
+    fun updateLibraryFilter(query: String) {
+        _uiState.update { it.copy(libraryFilterQuery = query) }
     }
 
     fun loadAmazonLibraryRoot() {
@@ -873,6 +999,58 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(browseStack = emptyList()) }
     }
 
+    fun loadMoreBrowseLevel() {
+        val top = _uiState.value.browseStack.lastOrNull() ?: return
+        if (top.isLoading || top.isLoadingMore || !top.hasMore) return
+        val targetId = top.itemId
+        val startIndex = top.items.size
+        _uiState.update { state ->
+            state.copy(
+                browseStack = state.browseStack.mapIndexed { idx, level ->
+                    if (idx == state.browseStack.lastIndex && level.itemId == targetId) {
+                        level.copy(isLoadingMore = true)
+                    } else {
+                        level
+                    }
+                },
+            )
+        }
+        viewModelScope.launch {
+            repository.browseMusic(itemId = targetId, index = startIndex)
+                .onSuccess { response ->
+                    _uiState.update { state ->
+                        val updated = state.browseStack.map { level ->
+                            if (level.itemId == targetId && level.isLoadingMore) {
+                                val existingIds = level.items.mapTo(HashSet()) { it.id }
+                                val appended = response.items.filter { it.id !in existingIds }
+                                level.copy(
+                                    items = level.items + appended,
+                                    isLoadingMore = false,
+                                    hasMore = response.hasMore && appended.isNotEmpty(),
+                                )
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(browseStack = updated)
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { state ->
+                        val updated = state.browseStack.map { level ->
+                            if (level.itemId == targetId && level.isLoadingMore) {
+                                level.copy(isLoadingMore = false)
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(browseStack = updated)
+                    }
+                    handleError(error)
+                }
+        }
+    }
+
     fun playMusicItem(
         item: MusicItem,
         action: String = "play_now",
@@ -914,7 +1092,8 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                     favoritesLoading = false,
                 )
             }
-            FavoriteShortcutManager.updateShortcuts(app, custom + sonos)
+            FavoriteShortcutManager.updateShortcuts(app, custom + sonos, _uiState.value.scenes)
+            SonosQuickLaunchWidgetProvider.updateAll(app)
         }
     }
 
@@ -933,9 +1112,11 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playFavoriteById(favoriteId: String, source: String) {
-        val fav = _uiState.value.allFavorites.firstOrNull {
+        val candidates = _uiState.value.allFavorites.ifEmpty { repository.getCustomFavorites() }
+        val fav = candidates.firstOrNull {
             it.id == favoriteId && (source.isBlank() || it.source == source)
-        } ?: return
+        } ?: candidates.firstOrNull { it.id == favoriteId }
+            ?: return
         playFavorite(fav)
     }
 
@@ -1049,6 +1230,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { station ->
                     showMessage("Sender „${station.name}“ gespeichert.")
                     _uiState.update { it.copy(radioValidationResult = null, radioStations = repository.getRadioStations()) }
+                    SonosQuickLaunchWidgetProvider.updateAll(app)
                 }
                 .onFailure { handleError(it) }
         }
@@ -1057,6 +1239,7 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteRadioStation(stationId: String) {
         repository.deleteRadioStation(stationId)
         _uiState.update { it.copy(radioStations = repository.getRadioStations()) }
+        SonosQuickLaunchWidgetProvider.updateAll(app)
         showMessage("Radiosender entfernt.")
     }
 
@@ -1073,16 +1256,906 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun playRadioStationById(stationId: String) {
+        val stations = _uiState.value.radioStations.ifEmpty { repository.getRadioStations() }
+        val station = stations.firstOrNull { it.id == stationId }
+        if (station == null) {
+            showMessage("Radiosender wurde nicht gefunden.")
+            return
+        }
+        playRadioStation(station)
+    }
+
     fun importSonosRadio() {
         viewModelScope.launch {
             _uiState.update { it.copy(radioLoading = true) }
             repository.importSonosRadio()
                 .onSuccess { response ->
                     _uiState.update { it.copy(radioStations = response.stations) }
+                    SonosQuickLaunchWidgetProvider.updateAll(app)
                     showMessage("${response.imported} Sender importiert (${response.skipped} übersprungen).")
                 }
                 .onFailure { handleError(it) }
             _uiState.update { it.copy(radioLoading = false) }
+        }
+    }
+
+    // Phase 1: Playlists, Player Comfort & Household Actions
+    fun refreshPlaylists() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    playlistsLoading = true,
+                    localPlaylists = repository.getLocalPlaylists(),
+                )
+            }
+            val sonos = repository.getSonosPlaylists().getOrElse {
+                handleError(it, silent = true)
+                _uiState.value.sonosPlaylists
+            }
+            _uiState.update {
+                it.copy(
+                    sonosPlaylists = sonos,
+                    localPlaylists = repository.getLocalPlaylists(),
+                    playlistsLoading = false,
+                )
+            }
+        }
+    }
+
+    fun openSonosPlaylist(playlist: SonosPlaylist) {
+        _uiState.update {
+            it.copy(
+                selectedSonosPlaylist = playlist,
+                selectedLocalPlaylist = null,
+                selectedSonosPlaylistTracks = emptyList(),
+                selectedSonosPlaylistTotal = 0,
+                selectedSonosPlaylistLoading = true,
+                selectedSonosPlaylistLoadingMore = false,
+            )
+        }
+        viewModelScope.launch {
+            repository.getSonosPlaylistTracks(playlist.id, start = 0, count = 100)
+                .onSuccess { response ->
+                    _uiState.update { state ->
+                        if (state.selectedSonosPlaylist?.id != playlist.id) {
+                            state
+                        } else {
+                            state.copy(
+                                selectedSonosPlaylistTracks = response.items,
+                                selectedSonosPlaylistTotal = response.total,
+                                selectedSonosPlaylistLoading = false,
+                            )
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(selectedSonosPlaylistLoading = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun loadMoreSonosPlaylistTracks() {
+        val state = _uiState.value
+        val playlist = state.selectedSonosPlaylist ?: return
+        if (state.selectedSonosPlaylistLoading || state.selectedSonosPlaylistLoadingMore) return
+        if (state.selectedSonosPlaylistTracks.size >= state.selectedSonosPlaylistTotal) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(selectedSonosPlaylistLoadingMore = true) }
+            repository.getSonosPlaylistTracks(
+                objectId = playlist.id,
+                start = state.selectedSonosPlaylistTracks.size,
+                count = 100,
+            )
+                .onSuccess { response ->
+                    _uiState.update { current ->
+                        if (current.selectedSonosPlaylist?.id != playlist.id) {
+                            current.copy(selectedSonosPlaylistLoadingMore = false)
+                        } else {
+                            val existingIndices = current.selectedSonosPlaylistTracks.mapTo(HashSet()) { it.index }
+                            val appended = response.items.filter { it.index !in existingIndices }
+                            current.copy(
+                                selectedSonosPlaylistTracks = current.selectedSonosPlaylistTracks + appended,
+                                selectedSonosPlaylistTotal = response.total.coerceAtLeast(
+                                    current.selectedSonosPlaylistTracks.size + appended.size,
+                                ),
+                                selectedSonosPlaylistLoadingMore = false,
+                            )
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(selectedSonosPlaylistLoadingMore = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun openLocalPlaylist(playlist: SavedPlaylist) {
+        _uiState.update {
+            it.copy(
+                selectedLocalPlaylist = playlist,
+                selectedSonosPlaylist = null,
+                selectedSonosPlaylistTracks = emptyList(),
+                selectedSonosPlaylistTotal = 0,
+                selectedSonosPlaylistLoading = false,
+                selectedSonosPlaylistLoadingMore = false,
+            )
+        }
+    }
+
+    fun closePlaylistDetail() {
+        _uiState.update {
+            it.copy(
+                selectedSonosPlaylist = null,
+                selectedSonosPlaylistTracks = emptyList(),
+                selectedSonosPlaylistTotal = 0,
+                selectedSonosPlaylistLoading = false,
+                selectedSonosPlaylistLoadingMore = false,
+                selectedLocalPlaylist = null,
+            )
+        }
+    }
+
+    fun playSonosPlaylist(
+        playlist: SonosPlaylist,
+        action: String = "play_now",
+        shuffle: Boolean = false,
+    ) {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            repository.playSonosPlaylist(deviceId, playlist, action, shuffle)
+                .onSuccess { result ->
+                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
+                    showMessage(result.message)
+                    refreshQueue(deviceId)
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun playLocalPlaylist(
+        playlist: SavedPlaylist,
+        action: String = "play_now",
+        shuffle: Boolean = false,
+    ) {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            repository.playLocalPlaylist(deviceId, playlist, action, shuffle)
+                .onSuccess { result ->
+                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
+                    showMessage(result.message)
+                    refreshQueue(deviceId)
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun deleteSonosPlaylist(objectId: String) {
+        viewModelScope.launch {
+            repository.deleteSonosPlaylist(objectId)
+                .onSuccess {
+                    if (_uiState.value.selectedSonosPlaylist?.id == objectId) {
+                        closePlaylistDetail()
+                    }
+                    showMessage("Sonos-Playlist gelöscht.")
+                    refreshPlaylists()
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun deleteLocalPlaylist(playlistId: String) {
+        repository.deleteLocalPlaylist(playlistId)
+        if (_uiState.value.selectedLocalPlaylist?.id == playlistId) {
+            closePlaylistDetail()
+        }
+        showMessage("Lokale Playlist gelöscht.")
+        refreshPlaylists()
+    }
+
+    fun saveCurrentTrackToFavorites() {
+        val status = _uiState.value.activeStatus
+        if (status?.currentTrack == null) {
+            showMessage("Aktuell wird kein Titel abgespielt.")
+            return
+        }
+        val saved = repository.saveCurrentTrackAsFavorite(status)
+        if (saved != null) {
+            showMessage("„${saved.title}“ zu Favoriten hinzugefügt.")
+            refreshFavorites()
+        } else {
+            showMessage("Titel ist bereits in den Favoriten oder nicht speicherbar.")
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        val deviceId = requireDeviceId() ?: return
+        val track = _uiState.value.activeStatus?.currentTrack
+        val seconds = if (track != null) {
+            computeEndOfTrackSleepSeconds(track.durationSeconds, track.positionSeconds)
+        } else {
+            null
+        }
+        if (seconds == null) {
+            showMessage("Für Live-Streams ohne Laufzeit nicht verfügbar.")
+            return
+        }
+        viewModelScope.launch {
+            repository.setSleepTimer(deviceId, seconds)
+                .onSuccess { status ->
+                    _uiState.update { it.copy(activeStatus = status) }
+                    showMessage("Sleep-Timer bis Titelende gesetzt.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun rampVolumeDown(targetVolume: Int = 0) {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            repository.rampToVolume(deviceId, targetVolume)
+                .onSuccess {
+                    showMessage("Lautstärke wird sanft abgesenkt.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun pauseAllSpeakers() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(householdActionBusy = true) }
+            repository.pauseAllSpeakers()
+                .onSuccess { count ->
+                    showMessage(
+                        if (count > 0) "Alle Lautsprecher pausiert ($count)." else "Keine aktiven Lautsprecher gefunden.",
+                    )
+                    refreshStatus()
+                }
+                .onFailure { handleError(it) }
+            _uiState.update { it.copy(householdActionBusy = false) }
+        }
+    }
+
+    fun startPartyMode() {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(householdActionBusy = true) }
+            repository.startPartyMode(deviceId)
+                .onSuccess {
+                    showMessage("Party-Modus gestartet.")
+                    refreshDevices()
+                }
+                .onFailure { handleError(it) }
+            _uiState.update { it.copy(householdActionBusy = false) }
+        }
+    }
+
+    fun ungroupAll() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(householdActionBusy = true) }
+            repository.ungroupAll()
+                .onSuccess {
+                    showMessage("Alle Gruppen aufgelöst.")
+                    refreshDevices()
+                }
+                .onFailure { handleError(it) }
+            _uiState.update { it.copy(householdActionBusy = false) }
+        }
+    }
+
+    // Phase 2: Alarms, Hardware Settings, Volume Limits & Scenes
+    fun setAlarmsSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(alarmsSheetOpen = open) }
+        if (open) refreshAlarms()
+    }
+
+    fun refreshAlarms() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(alarmsLoading = true) }
+            repository.getAlarms()
+                .onSuccess { list ->
+                    _uiState.update { it.copy(alarms = list, alarmsLoading = false) }
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(alarmsLoading = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun createAlarm(alarm: SonosAlarm) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(alarmsLoading = true) }
+            repository.createAlarm(alarm)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(alarms = list, alarmsLoading = false) }
+                    showMessage("Wecker erstellt.")
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(alarmsLoading = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun updateAlarm(alarm: SonosAlarm) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(alarmsLoading = true) }
+            repository.updateAlarm(alarm)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(alarms = list, alarmsLoading = false) }
+                    showMessage("Wecker aktualisiert.")
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(alarmsLoading = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun toggleAlarmEnabled(alarm: SonosAlarm) {
+        val next = alarm.copy(enabled = !alarm.enabled)
+        viewModelScope.launch {
+            repository.updateAlarm(next)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(alarms = list) }
+                    showMessage(if (next.enabled) "Wecker aktiviert." else "Wecker deaktiviert.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun deleteAlarm(alarmId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(alarmsLoading = true) }
+            repository.deleteAlarm(alarmId)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(alarms = list, alarmsLoading = false) }
+                    showMessage("Wecker gelöscht.")
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(alarmsLoading = false) }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun refreshHardwareSettings(deviceId: String = _uiState.value.selectedDeviceId) {
+        if (deviceId.isBlank()) return
+        viewModelScope.launch {
+            repository.getHardwareSettings(deviceId)
+                .onSuccess { hw ->
+                    _uiState.update { state ->
+                        if (state.selectedDeviceId == deviceId) {
+                            state.copy(hardwareSettings = hw)
+                        } else {
+                            state
+                        }
+                    }
+                }
+                .onFailure { /* optional capabilities */ }
+        }
+    }
+
+    fun setLedState(enabled: Boolean, deviceId: String = _uiState.value.selectedDeviceId) {
+        if (deviceId.isBlank()) return
+        viewModelScope.launch {
+            repository.setLedState(deviceId, enabled)
+                .onSuccess { hw ->
+                    _uiState.update { state ->
+                        if (state.selectedDeviceId == deviceId) state.copy(hardwareSettings = hw) else state
+                    }
+                    showMessage(if (enabled) "Status-LED eingeschaltet." else "Status-LED ausgeschaltet.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun setButtonLockState(locked: Boolean, deviceId: String = _uiState.value.selectedDeviceId) {
+        if (deviceId.isBlank()) return
+        viewModelScope.launch {
+            repository.setButtonLockState(deviceId, locked)
+                .onSuccess { hw ->
+                    _uiState.update { state ->
+                        if (state.selectedDeviceId == deviceId) state.copy(hardwareSettings = hw) else state
+                    }
+                    showMessage(if (locked) "Tastensperre aktiviert." else "Tastensperre deaktiviert.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun setVolumeLimit(deviceId: String, maxVolume: Int?) {
+        if (deviceId.isBlank()) return
+        val updated = repository.setVolumeLimit(deviceId, maxVolume)
+        _uiState.update { it.copy(volumeLimits = updated) }
+        val limit = updated[deviceId]
+        showMessage(
+            if (limit != null) "Lautstärke-Limit auf $limit % gesetzt." else "Lautstärke-Limit entfernt.",
+        )
+    }
+
+    fun refreshScenes() {
+        val loaded = repository.getScenes()
+        _uiState.update { it.copy(scenes = loaded) }
+        FavoriteShortcutManager.updateShortcuts(app, _uiState.value.allFavorites, loaded)
+    }
+
+    fun saveScene(scene: SonosScene) {
+        val updated = repository.saveScene(scene)
+        _uiState.update { it.copy(scenes = updated) }
+        FavoriteShortcutManager.updateShortcuts(app, _uiState.value.allFavorites, updated)
+        showMessage("Szene „${scene.name}“ gespeichert.")
+    }
+
+    fun deleteScene(sceneId: String) {
+        val updated = repository.deleteScene(sceneId)
+        _uiState.update { it.copy(scenes = updated) }
+        FavoriteShortcutManager.updateShortcuts(app, _uiState.value.allFavorites, updated)
+        showMessage("Szene gelöscht.")
+    }
+
+    fun runScene(scene: SonosScene) {
+        viewModelScope.launch {
+            repository.runScene(scene)
+                .onSuccess { result ->
+                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
+                    showMessage(result.message)
+                    refreshDevices()
+                    val targetDevice = result.deviceId.ifBlank { _uiState.value.selectedDeviceId }
+                    if (targetDevice.isNotBlank()) {
+                        refreshQueue(targetDevice)
+                    }
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun runSceneById(sceneId: String) {
+        val scenes = _uiState.value.scenes.ifEmpty { repository.getScenes() }
+        val scene = scenes.firstOrNull { it.id == sceneId }
+        if (scene == null) {
+            showMessage("Szene wurde nicht gefunden.")
+            return
+        }
+        runScene(scene)
+    }
+
+    // Phase 3: Radio Browser, Local Music Library & Audio Inputs
+    fun setRadioBrowserSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(radioBrowserSheetOpen = open) }
+        if (open && _uiState.value.radioBrowserResults.isEmpty() && !_uiState.value.radioBrowserLoading) {
+            loadTopRadioBrowser()
+        }
+    }
+
+    fun updateRadioBrowserQuery(query: String) {
+        _uiState.update { it.copy(radioBrowserQuery = query) }
+    }
+
+    fun updateRadioBrowserCountry(countryCode: String) {
+        _uiState.update { it.copy(radioBrowserCountry = countryCode) }
+    }
+
+    fun updateRadioBrowserTag(tag: String) {
+        _uiState.update { it.copy(radioBrowserTag = tag) }
+    }
+
+    fun searchRadioBrowser() {
+        val state = _uiState.value
+        val query = state.radioBrowserQuery.trim()
+        val country = state.radioBrowserCountry.trim().ifBlank { null }
+        val tag = state.radioBrowserTag.trim().ifBlank { null }
+        viewModelScope.launch {
+            _uiState.update { it.copy(radioBrowserLoading = true, radioBrowserError = null) }
+            repository.searchRadioBrowser(query = query, countryCode = country, tag = tag)
+                .onSuccess { results ->
+                    _uiState.update {
+                        it.copy(
+                            radioBrowserResults = results,
+                            radioBrowserLoading = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    val apiErr = repository.asApiError(error)
+                    _uiState.update {
+                        it.copy(
+                            radioBrowserLoading = false,
+                            radioBrowserError = apiErr.message,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadTopRadioBrowser() {
+        val country = _uiState.value.radioBrowserCountry.trim().ifBlank { null }
+        viewModelScope.launch {
+            _uiState.update { it.copy(radioBrowserLoading = true, radioBrowserError = null) }
+            repository.getTopRadioBrowserStations(countryCode = country)
+                .onSuccess { results ->
+                    _uiState.update {
+                        it.copy(
+                            radioBrowserResults = results,
+                            radioBrowserLoading = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    val apiErr = repository.asApiError(error)
+                    _uiState.update {
+                        it.copy(
+                            radioBrowserLoading = false,
+                            radioBrowserError = apiErr.message,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun previewRadioBrowserStation(station: RadioBrowserStation) {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            repository.playRadio(deviceId, station.streamUrl, station.name)
+                .onSuccess { result ->
+                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
+                    showMessage("Spielt Vorschau: ${station.name}")
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun saveRadioBrowserStation(station: RadioBrowserStation) {
+        viewModelScope.launch {
+            repository.saveRadioBrowserStation(station)
+                .onSuccess { saved ->
+                    _uiState.update { it.copy(radioStations = repository.getRadioStations()) }
+                    SonosQuickLaunchWidgetProvider.updateAll(app)
+                    showMessage("Sender „${saved.name}“ gespeichert.")
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun checkLocalLibrary() {
+        viewModelScope.launch {
+            repository.hasLocalMusicLibrary()
+                .onSuccess { available ->
+                    _uiState.update { it.copy(hasLocalLibrary = available) }
+                }
+                .onFailure { /* silent check */ }
+        }
+    }
+
+    fun openLocalLibraryRoot() {
+        val rootLevel = LocalBrowseLevel(
+            objectId = "A:",
+            title = "Musikbibliothek",
+            isLoading = true,
+        )
+        _uiState.update { it.copy(localLibraryStack = listOf(rootLevel)) }
+        viewModelScope.launch {
+            repository.browseLocalLibrary(objectId = "A:", start = 0, count = 100)
+                .onSuccess { response ->
+                    _uiState.update { state ->
+                        val updated = state.localLibraryStack.map { level ->
+                            if (level.objectId == "A:" && level.isLoading) {
+                                level.copy(
+                                    items = response.items,
+                                    total = response.total,
+                                    isLoading = false,
+                                )
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(localLibraryStack = updated)
+                    }
+                }
+                .onFailure { error ->
+                    val apiErr = repository.asApiError(error)
+                    _uiState.update { state ->
+                        val updated = state.localLibraryStack.map { level ->
+                            if (level.objectId == "A:" && level.isLoading) {
+                                level.copy(isLoading = false, error = apiErr.message)
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(localLibraryStack = updated)
+                    }
+                }
+        }
+    }
+
+    fun openLocalLibraryItem(item: LocalLibraryItem) {
+        if (!item.isContainer) {
+            playLocalLibraryItem(item)
+            return
+        }
+        val nextLevel = LocalBrowseLevel(
+            objectId = item.id,
+            title = item.title,
+            isLoading = true,
+        )
+        _uiState.update { it.copy(localLibraryStack = it.localLibraryStack + nextLevel) }
+        viewModelScope.launch {
+            repository.browseLocalLibrary(objectId = item.id, start = 0, count = 100)
+                .onSuccess { response ->
+                    _uiState.update { state ->
+                        val updated = state.localLibraryStack.map { level ->
+                            if (level.objectId == item.id && level.isLoading) {
+                                level.copy(
+                                    items = response.items,
+                                    total = response.total,
+                                    isLoading = false,
+                                )
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(localLibraryStack = updated)
+                    }
+                }
+                .onFailure { error ->
+                    val apiErr = repository.asApiError(error)
+                    _uiState.update { state ->
+                        val updated = state.localLibraryStack.map { level ->
+                            if (level.objectId == item.id && level.isLoading) {
+                                level.copy(isLoading = false, error = apiErr.message)
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(localLibraryStack = updated)
+                    }
+                }
+        }
+    }
+
+    fun loadMoreLocalLibrary() {
+        val top = _uiState.value.localLibraryStack.lastOrNull() ?: return
+        if (top.isLoading || top.isLoadingMore || top.items.size >= top.total) return
+        val targetId = top.objectId
+        val startIndex = top.items.size
+        _uiState.update { state ->
+            state.copy(
+                localLibraryStack = state.localLibraryStack.mapIndexed { idx, level ->
+                    if (idx == state.localLibraryStack.lastIndex && level.objectId == targetId) {
+                        level.copy(isLoadingMore = true)
+                    } else {
+                        level
+                    }
+                },
+            )
+        }
+        viewModelScope.launch {
+            repository.browseLocalLibrary(objectId = targetId, start = startIndex, count = 100)
+                .onSuccess { response ->
+                    _uiState.update { state ->
+                        val updated = state.localLibraryStack.map { level ->
+                            if (level.objectId == targetId && level.isLoadingMore) {
+                                val existingIds = level.items.mapTo(HashSet()) { it.id }
+                                val appended = response.items.filter { it.id !in existingIds }
+                                level.copy(
+                                    items = level.items + appended,
+                                    total = response.total.coerceAtLeast(level.items.size + appended.size),
+                                    isLoadingMore = false,
+                                )
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(localLibraryStack = updated)
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update { state ->
+                        val updated = state.localLibraryStack.map { level ->
+                            if (level.objectId == targetId && level.isLoadingMore) {
+                                level.copy(isLoadingMore = false)
+                            } else {
+                                level
+                            }
+                        }
+                        state.copy(localLibraryStack = updated)
+                    }
+                    handleError(error)
+                }
+        }
+    }
+
+    fun popLocalLibraryLevel() {
+        _uiState.update { state ->
+            if (state.localLibraryStack.isEmpty()) {
+                state
+            } else {
+                state.copy(localLibraryStack = state.localLibraryStack.dropLast(1))
+            }
+        }
+    }
+
+    fun clearLocalLibraryStack() {
+        _uiState.update { it.copy(localLibraryStack = emptyList()) }
+    }
+
+    fun playLocalLibraryItem(item: LocalLibraryItem, action: String = "play_now") {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            repository.playLocalLibraryItem(deviceId, item, action)
+                .onSuccess { result ->
+                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
+                    showMessage(result.message)
+                    refreshQueue(deviceId)
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    fun refreshAudioInputs() {
+        viewModelScope.launch {
+            repository.getAudioInputs()
+                .onSuccess { inputs ->
+                    _uiState.update { it.copy(audioInputs = inputs) }
+                }
+                .onFailure { /* silent check */ }
+        }
+    }
+
+    fun playAudioInput(input: AudioInputInfo) {
+        val deviceId = requireDeviceId() ?: return
+        viewModelScope.launch {
+            repository.playAudioInput(deviceId, input)
+                .onSuccess { result ->
+                    result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
+                    showMessage(result.message)
+                    _uiState.update { it.copy(recentPlays = repository.getRecent()) }
+                }
+                .onFailure { handleError(it) }
+        }
+    }
+
+    // Phase 4: NFC, Backup & Call Auto-Pause
+    fun setNfcWriteDialogOpen(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                nfcWriteDialogOpen = open,
+                nfcWritePendingAction = if (open) it.nfcWritePendingAction else null,
+            )
+        }
+    }
+
+    fun startNfcWrite(action: NfcTagAction) {
+        _uiState.update {
+            it.copy(
+                nfcWritePendingAction = action,
+                nfcWriteDialogOpen = true,
+            )
+        }
+    }
+
+    fun cancelNfcWrite() {
+        _uiState.update {
+            it.copy(
+                nfcWritePendingAction = null,
+                nfcWriteDialogOpen = false,
+            )
+        }
+    }
+
+    fun onNfcTagWritten(result: Result<Unit>) {
+        _uiState.update {
+            it.copy(
+                nfcWritePendingAction = null,
+                nfcWriteDialogOpen = false,
+            )
+        }
+        result
+            .onSuccess { showMessage("NFC-Tag erfolgreich beschrieben.") }
+            .onFailure { error ->
+                showMessage(error.message ?: "NFC-Tag konnte nicht beschrieben werden.")
+            }
+    }
+
+    fun handleDeepLinkAction(action: NfcTagAction) {
+        action.deviceId?.takeIf { it.isNotBlank() }?.let { selectDevice(it) }
+        when (action.action) {
+            NfcSonosHelper.ACTION_PLAY_FAVORITE -> {
+                val targetId = action.targetId?.takeIf { it.isNotBlank() } ?: return
+                playFavoriteById(targetId, action.targetSource.orEmpty())
+            }
+            NfcSonosHelper.ACTION_PLAY_RADIO -> {
+                val targetId = action.targetId?.takeIf { it.isNotBlank() } ?: return
+                playRadioStationById(targetId)
+            }
+            NfcSonosHelper.ACTION_RUN_SCENE -> {
+                val targetId = action.targetId?.takeIf { it.isNotBlank() } ?: return
+                runSceneById(targetId)
+            }
+            NfcSonosHelper.ACTION_PAUSE_ALL -> {
+                pauseAllSpeakers()
+            }
+        }
+    }
+
+    fun exportBackupJson(): String = repository.exportBackupJson()
+
+    fun onBackupFileLoaded(rawJson: String) {
+        val parsed = app.backupManager.parseBackupJson(rawJson)
+        parsed
+            .onSuccess {
+                _uiState.update { it.copy(pendingBackupImportJson = rawJson) }
+            }
+            .onFailure { error ->
+                showMessage(error.message ?: "Ungültige Backup-Datei.")
+            }
+    }
+
+    fun confirmBackupImport(merge: Boolean) {
+        val raw = _uiState.value.pendingBackupImportJson ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(backupBusy = true, pendingBackupImportJson = null) }
+            val result = repository.importBackupJson(raw, merge)
+            result
+                .onSuccess { summary ->
+                    val customFavs = repository.getCustomFavorites()
+                    val stations = repository.getRadioStations()
+                    val localPls = repository.getLocalPlaylists()
+                    val scenes = repository.getScenes()
+                    val history = repository.getSearchHistory()
+                    val limits = repository.getVolumeLimits()
+                    _uiState.update {
+                        it.copy(
+                            customFavorites = customFavs,
+                            radioStations = stations,
+                            localPlaylists = localPls,
+                            scenes = scenes,
+                            searchHistory = history,
+                            volumeLimits = limits,
+                            backupBusy = false,
+                        )
+                    }
+                    FavoriteShortcutManager.updateShortcuts(app, _uiState.value.allFavorites, scenes)
+                    SonosQuickLaunchWidgetProvider.updateAll(app)
+                    showMessage(
+                        "Backup importiert: ${summary.speakers} Lautsprecher, ${summary.favorites} Favoriten, " +
+                            "${summary.radioStations} Sender, ${summary.playlists} Playlists, ${summary.scenes} Szenen.",
+                    )
+                    refreshAll()
+                }
+                .onFailure { error ->
+                    _uiState.update { it.copy(backupBusy = false) }
+                    showMessage(error.message ?: "Backup konnte nicht importiert werden.")
+                }
+        }
+    }
+
+    fun dismissBackupImport() {
+        _uiState.update { it.copy(pendingBackupImportJson = null) }
+    }
+
+    fun setAutoPauseOnCall(enabled: Boolean) {
+        repository.updateAutoPauseOnCall(enabled)
+    }
+
+    fun setResumeAfterCall(enabled: Boolean) {
+        repository.updateResumeAfterCall(enabled)
+    }
+
+    fun updateCallPermissionGranted(granted: Boolean) {
+        _uiState.update { it.copy(callPermissionGranted = granted) }
+    }
+
+    fun showExternalMessage(message: String) {
+        if (message.isNotBlank()) {
+            showMessage(message)
         }
     }
 
@@ -1147,5 +2220,12 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         volumeHudJob?.cancel()
         searchJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        fun computeEndOfTrackSleepSeconds(durationSeconds: Int, positionSeconds: Int): Int? {
+            if (durationSeconds <= 0) return null
+            return (durationSeconds - positionSeconds.coerceAtLeast(0)).coerceAtLeast(5)
+        }
     }
 }

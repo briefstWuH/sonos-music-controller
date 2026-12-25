@@ -1,11 +1,14 @@
 package de.sonosmusiccontroller.app.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -50,6 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -205,13 +213,13 @@ fun NowPlayingSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggleShuffle, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shuffle,
-                        contentDescription = "Zufallswiedergabe",
-                        tint = if (status.shuffle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                PlaybackModeIconButton(
+                    icon = Icons.Rounded.Shuffle,
+                    contentDescription = "Zufallswiedergabe",
+                    active = status.shuffle,
+                    activeStateLabel = "An",
+                    onClick = onToggleShuffle,
+                )
                 FilledTonalIconButton(
                     onClick = onPrevious,
                     modifier = Modifier.size(56.dp),
@@ -243,19 +251,21 @@ fun NowPlayingSheet(
                         modifier = Modifier.size(30.dp),
                     )
                 }
-                val repeatIcon = if (status.repeat.equals("ONE", ignoreCase = true)) {
+                val repeatMode = status.repeat.uppercase()
+                val repeatIcon = if (repeatMode == "ONE") {
                     Icons.Rounded.RepeatOne
                 } else {
                     Icons.Rounded.Repeat
                 }
-                val repeatActive = !status.repeat.equals("OFF", ignoreCase = true)
-                IconButton(onClick = onCycleRepeat, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = repeatIcon,
-                        contentDescription = "Wiederholen",
-                        tint = if (repeatActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                val repeatActive = repeatMode != "OFF"
+                val repeatStateLabel = if (repeatMode == "ONE") "Ein Titel" else "Alle"
+                PlaybackModeIconButton(
+                    icon = repeatIcon,
+                    contentDescription = "Wiederholen",
+                    active = repeatActive,
+                    activeStateLabel = repeatStateLabel,
+                    onClick = onCycleRepeat,
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -335,6 +345,59 @@ fun NowPlayingSheet(
             }
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun PlaybackModeIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    activeStateLabel: String,
+    onClick: () -> Unit,
+) {
+    val accentColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+    val containerColor = if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent
+    val borderModifier = if (active) {
+        Modifier.border(width = 1.5.dp, color = accentColor, shape = CircleShape)
+    } else {
+        Modifier
+    }
+
+    IconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = containerColor,
+            contentColor = if (active) accentColor else inactiveColor,
+        ),
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .then(borderModifier)
+            .semantics {
+                stateDescription = if (active) activeStateLabel else "Aus"
+            },
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) accentColor else inactiveColor,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(24.dp),
+            )
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .size(4.dp)
+                        .background(color = accentColor, shape = CircleShape),
+                )
+            }
         }
     }
 }

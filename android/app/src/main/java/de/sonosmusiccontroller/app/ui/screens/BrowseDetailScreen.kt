@@ -60,7 +60,22 @@ fun BrowseDetailScreen(
     onPlayItem: (MusicItem, String, Boolean) -> Unit,
     onAddFavorite: (MusicItem) -> Unit,
     modifier: Modifier = Modifier,
+    onPlayTrackInContext: ((MusicItem, MusicItem) -> Unit)? = null,
 ) {
+    val isPlayableContainer = level.canPlay &&
+        (level.itemType.equals("playlist", ignoreCase = true) ||
+            level.itemType.equals("album", ignoreCase = true))
+    val playableParent = remember(level) {
+        MusicItem(
+            id = level.itemId,
+            itemType = level.itemType,
+            title = level.title,
+            service = level.service,
+            canPlay = level.canPlay,
+            canEnumerate = true,
+        )
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -82,17 +97,7 @@ fun BrowseDetailScreen(
             )
         }
 
-        if (level.items.isNotEmpty() && !level.isLoading) {
-            val playableParent = remember(level) {
-                MusicItem(
-                    id = level.itemId,
-                    itemType = "playlist",
-                    title = level.title,
-                    service = level.service,
-                    canPlay = true,
-                    canEnumerate = true,
-                )
-            }
+        if (level.items.isNotEmpty() && !level.isLoading && isPlayableContainer) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -150,12 +155,22 @@ fun BrowseDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(level.items, key = { "${it.service}_${it.id}" }) { item ->
+                        val playNowAction: () -> Unit = {
+                            if (isPlayableContainer &&
+                                !item.canEnumerate &&
+                                onPlayTrackInContext != null
+                            ) {
+                                onPlayTrackInContext(item, playableParent)
+                            } else {
+                                onPlayItem(item, "play_now", false)
+                            }
+                        }
                         MusicItemRow(
                             item = item,
                             onRowClick = {
-                                if (item.canEnumerate) onOpenContainer(item) else onPlayItem(item, "play_now", false)
+                                if (item.canEnumerate) onOpenContainer(item) else playNowAction()
                             },
-                            onPlayNow = { onPlayItem(item, "play_now", false) },
+                            onPlayNow = playNowAction,
                             onPlayNext = { onPlayItem(item, "play_next", false) },
                             onAddToQueue = { onPlayItem(item, "add_to_queue", false) },
                             onAddFavorite = { onAddFavorite(item) },

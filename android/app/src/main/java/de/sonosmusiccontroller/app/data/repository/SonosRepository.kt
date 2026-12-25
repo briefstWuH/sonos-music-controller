@@ -22,6 +22,7 @@ import de.sonosmusiccontroller.app.data.model.ImportSonosRadioResponse
 import de.sonosmusiccontroller.app.data.model.MusicItem
 import de.sonosmusiccontroller.app.data.model.MusicListResponse
 import de.sonosmusiccontroller.app.data.model.PlayResult
+import de.sonosmusiccontroller.app.data.model.QueueItem
 import de.sonosmusiccontroller.app.data.model.QueueResponse
 import de.sonosmusiccontroller.app.data.model.RadioStation
 import de.sonosmusiccontroller.app.data.model.RecentPlayItem
@@ -574,7 +575,11 @@ class SonosRepository(
 
     suspend fun playQueueItem(deviceId: String, index: Int): Result<DeviceStatus> = runDirect {
         val coordIp = resolveCoordinatorIp(deviceId)
-        soapClient.setAvTransportUri(coordIp, "x-rincon-queue:$deviceId#0", "")
+        val coordId = resolveDevice(deviceId)?.coordinatorId?.ifBlank { deviceId } ?: deviceId
+        val expectedQueueUri = "x-rincon-queue:$coordId#0"
+        if (soapClient.getMediaUri(coordIp) != expectedQueueUri) {
+            soapClient.setAvTransportUri(coordIp, expectedQueueUri, "")
+        }
         soapClient.seekTrack(coordIp, index)
         soapClient.play(coordIp)
         poller.requestImmediateRefresh()
@@ -677,6 +682,7 @@ class SonosRepository(
         item: MusicItem,
         action: String = "play_now",
         shuffle: Boolean = false,
+        contextContainer: MusicItem? = null,
     ): Result<PlayResult> = runDirect {
         val coordIp = resolveCoordinatorIp(deviceId)
         val resolvable = amazonClient.verifyResolvable(coordIp, item.id, item.itemType)
@@ -710,17 +716,64 @@ class SonosRepository(
                     soapClient.setAvTransportUri(coordIp, uri, metadata)
                     soapClient.play(coordIp)
                 } else {
+                    val coordId = resolveDevice(deviceId)?.coordinatorId?.ifBlank { deviceId } ?: deviceId
+                    val queueUri = "x-rincon-queue:$coordId#0"
+                    val currentRepeat = runCatching { soapClient.getCurrentPlayMode(coordIp).second }
+                        .getOrDefault(_activeStatus.value?.repeat ?: "OFF")
+
+                    // Always disable shuffle before clearing/enqueuing so Sonos never re-shuffles the target index.
+                    soapClient.setPlayMode(coordIp, shuffle = false, repeat = currentRepeat)
+
                     if (isContainer) {
                         soapClient.clearQueue(coordIp)
+                        val firstTrack = soapClient.addUriToQueue(coordIp, uri, metadata)
+                        soapClient.setAvTransportUri(coordIp, queueUri, "")
+                        if (shuffle) {
+                            soapClient.setPlayMode(coordIp, shuffle = true, repeat = currentRepeat)
+                            soapClient.play(coordIp)
+                        } else {
+                            soapClient.seekTrack(coordIp, (firstTrack - 1).coerceAtLeast(0))
+                            soapClient.play(coordIp)
+                        }
+                    } else {
+                        val startedInContext = if (
+                            contextContainer != null &&
+                            contextContainer.canPlay &&
+                            (contextContainer.itemType.equals("playlist", ignoreCase = true) ||
+                                contextContainer.itemType.equals("album", ignoreCase = true))
+                        ) {
+                            runCatching {
+                                val (parentUri, parentMeta) = SonosXmlUtils.buildAmazonPlayPayload(
+                                    rawItemId = contextContainer.id,
+                                    itemType = contextContainer.itemType,
+                                    serviceId = endpoint.serviceId,
+                                    serviceType = endpoint.serviceType,
+                                )
+                                soapClient.clearQueue(coordIp)
+                                soapClient.addUriToQueue(coordIp, parentUri, parentMeta)
+                                val queue = soapClient.getQueue(coordIp, deviceId, start = 0, count = 200)
+                                val matchedIndex = findTrackIndexInQueue(queue.items, item)
+                                if (matchedIndex >= 0) {
+                                    soapClient.setAvTransportUri(coordIp, queueUri, "")
+                                    soapClient.seekTrack(coordIp, matchedIndex)
+                                    soapClient.play(coordIp)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+
+                        if (!startedInContext) {
+                            soapClient.clearQueue(coordIp)
+                            soapClient.addUriToQueue(coordIp, uri, metadata)
+                            soapClient.setAvTransportUri(coordIp, queueUri, "")
+                            soapClient.seekTrack(coordIp, 0)
+                            soapClient.play(coordIp)
+                        }
                     }
-                    val firstTrack = soapClient.addUriToQueue(coordIp, uri, metadata)
-                    val coordId = resolveDevice(deviceId)?.coordinatorId?.ifBlank { deviceId } ?: deviceId
-                    soapClient.setAvTransportUri(coordIp, "x-rincon-queue:$coordId#0", "")
-                    if (shuffle) {
-                        soapClient.setPlayMode(coordIp, shuffle = true, repeat = "OFF")
-                    }
-                    soapClient.seekTrack(coordIp, (firstTrack - 1).coerceAtLeast(0))
-                    soapClient.play(coordIp)
                 }
                 localStore.recordRecentPlay(
                     RecentPlayItem(
@@ -994,4 +1047,38 @@ class SonosRepository(
     }
 
     fun asApiError(throwable: Throwable): SonosApiException = ApiErrorMapper.map(throwable)
+
+    companion object {
+        internal fun findTrackIndexInQueue(queueItems: List<QueueItem>, target: MusicItem): Int {
+            val encodedId = SonosXmlUtils.percentEncodeRfc3986(target.id)
+            if (encodedId.isNotBlank()) {
+                val byEncodedId = queueItems.indexOfFirst { q ->
+                    q.uri.contains(encodedId, ignoreCase = true)
+                }
+                if (byEncodedId >= 0) return byEncodedId
+            }
+            val rawIdIndex = if (target.id.isNotBlank()) {
+                queueItems.indexOfFirst { q -> q.uri.contains(target.id, ignoreCase = true) }
+            } else {
+                -1
+            }
+            if (rawIdIndex >= 0) return rawIdIndex
+
+            val targetTitle = target.title.trim()
+            val targetArtist = target.artist?.trim().orEmpty()
+            if (targetTitle.isNotEmpty() && targetArtist.isNotEmpty()) {
+                val byTitleAndArtist = queueItems.indexOfFirst { q ->
+                    q.title.trim().equals(targetTitle, ignoreCase = true) &&
+                        q.artist.trim().equals(targetArtist, ignoreCase = true)
+                }
+                if (byTitleAndArtist >= 0) return byTitleAndArtist
+            }
+            if (targetTitle.isNotEmpty()) {
+                return queueItems.indexOfFirst { q ->
+                    q.title.trim().equals(targetTitle, ignoreCase = true)
+                }
+            }
+            return -1
+        }
+    }
 }

@@ -821,6 +821,8 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
             itemId = item.id,
             title = item.title,
             service = item.service,
+            itemType = item.itemType,
+            canPlay = item.canPlay,
             isLoading = true,
         )
         _uiState.update { it.copy(browseStack = it.browseStack + newLevel) }
@@ -871,10 +873,15 @@ class SonosViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(browseStack = emptyList()) }
     }
 
-    fun playMusicItem(item: MusicItem, action: String = "play_now", shuffle: Boolean = false) {
+    fun playMusicItem(
+        item: MusicItem,
+        action: String = "play_now",
+        shuffle: Boolean = false,
+        contextContainer: MusicItem? = null,
+    ) {
         val deviceId = requireDeviceId() ?: return
         viewModelScope.launch {
-            repository.playMusic(deviceId, item, action, shuffle)
+            repository.playMusic(deviceId, item, action, shuffle, contextContainer)
                 .onSuccess { result ->
                     result.status?.let { s -> _uiState.update { it.copy(activeStatus = s) } }
                     val label = when (action) {

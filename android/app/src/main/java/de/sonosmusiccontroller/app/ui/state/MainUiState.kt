@@ -17,6 +17,8 @@ data class BrowseLevel(
     val itemId: String,
     val title: String,
     val service: String = "amazon",
+    val itemType: String = "container",
+    val canPlay: Boolean = false,
     val items: List<MusicItem> = emptyList(),
     val isLoading: Boolean = false,
     val hasMore: Boolean = false,

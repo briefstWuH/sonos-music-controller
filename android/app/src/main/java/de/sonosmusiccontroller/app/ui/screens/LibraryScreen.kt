@@ -92,6 +92,7 @@ fun LibraryScreen(
     onLogoutAmazonAuth: () -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onPlayTrackInContext: ((MusicItem, MusicItem) -> Unit)? = null,
 ) {
     val tabs = listOf("Sonos-Favoriten", "Meine Favoriten", "Radio", "Amazon-Bibliothek")
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -113,6 +114,7 @@ fun LibraryScreen(
             onOpenContainer = onOpenBrowseItem,
             onPlayItem = onPlayMusicItem,
             onAddFavorite = onAddMusicItemFavorite,
+            onPlayTrackInContext = onPlayTrackInContext,
             modifier = modifier,
         )
         return

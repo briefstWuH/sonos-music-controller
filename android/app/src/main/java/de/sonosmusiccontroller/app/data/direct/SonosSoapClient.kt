@@ -454,6 +454,31 @@ class SonosSoapClient(
         )
     }
 
+    suspend fun getMediaUri(coordinatorIp: String): String {
+        return runCatching {
+            call(
+                coordinatorIp,
+                "/MediaRenderer/AVTransport/Control",
+                "AVTransport",
+                "GetMediaInfo",
+                mapOf("InstanceID" to "0"),
+            )["CurrentURI"].orEmpty()
+        }.getOrDefault("")
+    }
+
+    suspend fun getCurrentPlayMode(coordinatorIp: String): Pair<Boolean, String> {
+        return runCatching {
+            val raw = call(
+                coordinatorIp,
+                "/MediaRenderer/AVTransport/Control",
+                "AVTransport",
+                "GetTransportSettings",
+                mapOf("InstanceID" to "0"),
+            )["PlayMode"]
+            decodePlayMode(raw)
+        }.getOrDefault(false to "OFF")
+    }
+
     suspend fun setPlayMode(coordinatorIp: String, shuffle: Boolean, repeat: String) {
         val mode = encodePlayMode(shuffle, repeat)
         call(

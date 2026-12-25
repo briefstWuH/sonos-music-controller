@@ -131,6 +131,9 @@ fun SonosAppShell(
                 onOpenBrowseItem = viewModel::openBrowseItem,
                 onPopBrowse = viewModel::popBrowseLevel,
                 onPlayItem = viewModel::playMusicItem,
+                onPlayTrackInContext = { track, context ->
+                    viewModel.playMusicItem(track, "play_now", false, context)
+                },
                 onAddFavorite = { viewModel.addMusicItemToFavorites(it) },
                 modifier = modifier,
             )
@@ -153,6 +156,9 @@ fun SonosAppShell(
                 onOpenBrowseItem = viewModel::openBrowseItem,
                 onPopBrowse = viewModel::popBrowseLevel,
                 onPlayMusicItem = viewModel::playMusicItem,
+                onPlayTrackInContext = { track, context ->
+                    viewModel.playMusicItem(track, "play_now", false, context)
+                },
                 onAddMusicItemFavorite = { viewModel.addMusicItemToFavorites(it) },
                 onBeginAmazonAuth = viewModel::beginAmazonAuth,
                 onCompleteAmazonAuth = viewModel::completeAmazonAuth,

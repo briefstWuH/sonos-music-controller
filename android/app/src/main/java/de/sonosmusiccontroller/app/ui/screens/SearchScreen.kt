@@ -56,6 +56,7 @@ fun SearchScreen(
     onPlayItem: (MusicItem, String, Boolean) -> Unit,
     onAddFavorite: (MusicItem) -> Unit,
     modifier: Modifier = Modifier,
+    onPlayTrackInContext: ((MusicItem, MusicItem) -> Unit)? = null,
 ) {
     val activeBrowseLevel = state.browseStack.lastOrNull()
     if (activeBrowseLevel != null) {
@@ -65,6 +66,7 @@ fun SearchScreen(
             onOpenContainer = onOpenBrowseItem,
             onPlayItem = onPlayItem,
             onAddFavorite = onAddFavorite,
+            onPlayTrackInContext = onPlayTrackInContext,
             modifier = modifier,
         )
         return
